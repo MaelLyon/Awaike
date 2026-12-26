@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 debat/donnees/
 .env
+build/
+*.egg-info/
+awaike_donnees/
+awaike_saas/

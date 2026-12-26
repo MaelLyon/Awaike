@@ -2,6 +2,8 @@
 
 Ce guide s'adresse à la personne ou à l'IA qui modifie **l'application de loup-garou**. Rien n'est à changer dans ce dépôt.
 
+Il décrit la version par HTTP. Pour une application en Python sans service séparé, ou pour un service partagé entre clients, voir [MODES.md](MODES.md).
+
 ## Le but
 
 Aujourd'hui, l'application choisit le tour de chaque joueur et appelle un LLM pour chacun. Pendant le **débat libre**, c'est désormais le Veilleur qui dit **qui a envie de parler maintenant**. L'application n'appelle le LLM que pour ce joueur.
@@ -114,7 +116,7 @@ Envoyer l'élimination **avant** d'ouvrir le débat suivant. En fin de partie : 
 
 ## Étape 7 : prévoir la panne
 
-Si le service ne répond pas, ou répond 404 après un redémarrage, le jeu doit continuer : **revenir au tour par tour actuel** jusqu'à la fin du débat. Garder l'ancien code derrière un réglage, par exemple `VEILLE_ACTIF=false`.
+Si le service ne répond pas, répond 429, ou répond 404 après un redémarrage, le jeu doit continuer : **revenir au tour par tour actuel** jusqu'à la fin du débat. Garder l'ancien code derrière un réglage, par exemple `VEILLE_ACTIF=false`.
 
 ## Étape 8 : faire apprendre le réseau
 

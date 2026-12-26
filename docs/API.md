@@ -1,27 +1,29 @@
 # API du service de débat
 
-JSON en UTF-8, 256 Ko au maximum par requête. Si `VEILLE_JETON` est défini, ajouter `Authorization: Bearer <jeton>` à chaque requête.
+JSON en UTF-8, 256 Ko au maximum par requête. Si `VEILLE_JETON` est défini, ou en mode SaaS, ajouter `Authorization: Bearer <jeton ou clé>` à chaque requête.
 
 | Requête | Corps | Réponse |
 |---|---|---|
-| `GET /sante` | | `{ok, version, retours, parties}` |
+| `GET /sante` | | `{ok, version, retours, parties, mode, usage, limites, calcul_ms…}` ; seulement `{ok}` sans clé quand il en faut une |
 | `POST /parties` | `{joueurs, reglages?}` | `201 {partie}` |
 | `POST /parties/{partie}/evenements` | un événement | une décision |
 | `POST /parties/{partie}/retours` | `{id, voulait_parler}` | `{ok}` (réponse à un sondage) |
 | `DELETE /parties/{partie}` | | `{ok}` |
 | `GET /` | | le tableau de bord (page web) |
-| `GET /parties` | | `{parties: [{partie, finie, joueurs, evenements}]}` |
+| `GET /parties` | | `{parties: [{partie, finie, essai, joueurs, evenements, paroles, passes}]}` |
+| `GET /flux?partie=&connue=&depuis=` | | flux continu (`text/event-stream`) : l'état complet à chaque changement. Sans `partie`, suit la plus récente. `connue` et `depuis` évitent de renvoyer ce qui est déjà reçu. **Secrets compris** |
+| `POST /demo` | | `{ok}` : une partie entre faux joueurs, non enregistrée |
 | `GET /parties/{partie}/suivi?depuis=N` | | état et événements après le numéro N, **secrets compris** |
 | `POST /parties/{partie}/joueurs` | `{nom, sensibilite}` | `{ok}` : change la sensibilité en cours de partie |
 | `GET /reseau` | | version, retours, poids, et pour chaque signal : phrase, sens, importance par défaut |
-| `POST /apprendre` | | `{appris, version, raison?}` |
+| `POST /apprendre` | | `{appris, version, raison?, controle?}` ; `controle` : bonnes décisions sur des cas cachés, avant et après |
 | `POST /version` | `{version}` | `{version}` (0 = réseau de départ) |
 
-Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (jeton), 403 (adresse ou origine refusée), 404 (partie ou adresse inconnue), 413 (trop long), 500.
+Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (jeton), 403 (adresse ou origine refusée), 404 (partie ou adresse inconnue), 413 (trop long), 429 (limite atteinte : réessayer plus tard), 500.
 
 Sans jeton, le service ne répond qu'aux adresses `localhost` et `127.0.0.1`. Avec ou sans jeton, il refuse les requêtes venant d'une autre page web.
 
-Les parties sont en mémoire : un redémarrage les perd. Les 20 dernières parties finies et les 600 derniers événements de chacune restent consultables dans le tableau de bord. Les retours et les versions du réseau sont conservés dans `debat/donnees/`.
+Les parties sont en mémoire : un redémarrage les perd. Les 20 dernières parties finies et les 600 derniers événements de chacune restent consultables dans le tableau de bord. Les retours et les versions du réseau sont conservés dans le dossier de données.
 
 ## Joueur
 

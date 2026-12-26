@@ -1,77 +1,199 @@
-"""Service HTTP : python debat/serveur.py [--port 8787] [--hote 127.0.0.1] [--dossier debat/donnees] [--demo]
-Tableau de bord à la même adresse. --demo : de faux joueurs jouent en boucle, rien n'est enregistré.
-Contrat complet dans docs/API.md. Un jeton est exigé si la variable VEILLE_JETON est définie."""
-import argparse, hmac, json, os, re, sys, threading
+"""Service HTTP et tableau de bord. Contrat complet dans docs/API.md, modes d'utilisation dans docs/MODES.md.
+  python debat/serveur.py [--port 8787] [--hote 127.0.0.1] [--dossier debat/donnees] [--demo]     une seule application
+  python debat/serveur.py --saas [...]                                                            plusieurs clients, une clé chacun
+En mode simple, un jeton est exigé si la variable VEILLE_JETON est définie."""
+import argparse, collections, hmac, json, os, re, signal, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
-import moteur
+import moteur, partie_simulee
 from moteur import Refus
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
-TAILLE_MAX, PARTIES_MAX, FINIES_MAX = 256 * 1024, 1000, 20
+TAILLE_MAX, FINIES_MAX, FLUX_MAX, OUBLI_PARTIE = 256 * 1024, 20, 20, 6 * 3600
 PAGES = {  # le tableau de bord ; ces fichiers ne contiennent aucune donnée de partie
-    "/": ("tableau/index.html", "text/html"), "/tableau.js": ("tableau/tableau.js", "text/javascript"), "/moteur.js": ("../poc_taches/front/moteur.js", "text/javascript")}
+    "/": ("tableau/index.html", "text/html"), "/tableau.js": ("tableau/tableau.js", "text/javascript"), "/tableau.css": ("tableau/tableau.css", "text/css"),
+    "/moteur.js": ("../poc_taches/front/moteur.js", "text/javascript")}
+
+
+class Trop(Refus):
+    """Limite atteinte (429)."""
 
 
 class Service:
-    def __init__(s, dossier=None):
+    """Les parties, le réseau et les compteurs d'UNE application cliente. Utilisable sans HTTP : voir le paquet « awaike »."""
+
+    def __init__(s, dossier=None, mode="local", nom=None, limites=None):
         s.cerveau, s.parties, s.finies, s.verrou = moteur.Cerveau(dossier), {}, {}, threading.Lock()
+        s.mode, s.nom, s.dossier = mode, nom, dossier
+        s.limites = {"parties": 1000, "evenements_mois": None, **(limites or {})}
+        s.change, s.numero, s.flux_ouverts = threading.Condition(s.verrou), 0, 0          # réveille les tableaux de bord ouverts
+        s.debut, s.durees, s.usage, s.usage_ecrit = time.time(), collections.deque(maxlen=500), {}, True
+        if dossier and os.path.exists(os.path.join(dossier, "usage.json")):
+            with open(os.path.join(dossier, "usage.json"), encoding="utf8") as f:
+                s.usage = json.load(f)
+
+    # ----- compteurs -----
+    def compter(s, quoi):
+        m = s.usage.setdefault(time.strftime("%Y-%m", time.gmtime()), {"evenements": 0, "paroles": 0, "parties": 0, "entrainements": 0})
+        if quoi == "evenements" and s.limites["evenements_mois"] and m["evenements"] >= s.limites["evenements_mois"]:
+            raise Trop("limite mensuelle d'événements atteinte")
+        m[quoi] += 1
+        s.usage_ecrit = False
+
+    def sauver(s):
+        with s.verrou:
+            if not s.dossier or s.usage_ecrit:
+                return
+            f = os.path.join(s.dossier, "usage.json")
+            with open(f + ".tmp", "w", encoding="utf8") as g:
+                json.dump(s.usage, g)
+            os.replace(f + ".tmp", f)
+            s.usage_ecrit = True
+
+    def sante(s):
+        d = sorted(s.durees)
+        oui = sum(r["Y"] for r in s.cerveau.retours)
+        return {"ok": True, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "oui": oui, "parties": len(s.parties), "mode": s.mode, "nom": s.nom, "depuis": round(time.time() - s.debut), "maintenant": round(time.time(), 2),
+                "calcul_ms": {"moyen": round(sum(d) / len(d), 2), "p95": round(d[int(len(d) * 0.95)], 2)} if d else None, "usage": s.usage, "limites": s.limites, "conserve": bool(s.dossier)}
+
+    # ----- parties -----
+    def creer(s, d, essai=False):
+        with s.verrou:
+            return s._creer(d, essai)
+
+    def _creer(s, d, essai=False):
+        for p in [p for p in s.parties.values() if time.time() - p.actif > OUBLI_PARTIE]:
+            s._finir(p.id)                              # partie abandonnée
+        if len(s.parties) >= s.limites["parties"]:
+            raise Trop("trop de parties ouvertes : terminer les parties finies")
+        p = moteur.Partie(s.cerveau.essai() if essai else s.cerveau, d.get("joueurs"), d.get("reglages"))
+        p.essai, p.actif, p.cree = essai, time.time(), time.time()
+        if not essai:
+            s.compter("parties")
+        s.parties[p.id] = p
+        s._bouge()
+        return p
+
+    def _finir(s, id):
+        s.finies[id] = s.parties.pop(id)                # les dernières restent consultables dans le tableau de bord
+        while len(s.finies) > FINIES_MAX:
+            del s.finies[next(iter(s.finies))]
+
+    def _liste(s):
+        return [{"partie": p.id, "finie": f, "essai": p.essai, "cree": round(p.cree), "joueurs": len(p.joueurs), "evenements": p.numero, **p.compte} for f, L in ((False, s.parties), (True, s.finies)) for p in reversed(L.values())]
+
+    def _suivi(s, id, depuis):
+        p = s.parties.get(id) or s.finies.get(id)
+        return p and {**p.suivi(depuis), "finie": id in s.finies, "essai": p.essai}
+
+    def _bouge(s):
+        s.numero += 1
+        s.change.notify_all()
+
+    def instant(s, partie, depuis):
+        """Ce qu'un tableau de bord doit afficher maintenant (à appeler avec le verrou)."""
+        L = s._liste()
+        id = partie or next((p["partie"] for p in L if not p["finie"]), L[0]["partie"] if L else None)
+        return id, {"service": s.sante(), "parties": L, "suivi": s._suivi(id, depuis(id)) if id else None}
+
+    def lancer_demo(s):
+        with s.verrou:
+            if any(p.essai for p in s.parties.values()):
+                raise Refus("une démonstration est déjà en cours")
+        threading.Thread(target=partie_simulee.demo, args=(s,), kwargs={"parties": 1}, daemon=True).start()
 
     def traiter(s, methode, chemin, d, q=None):
         """-> (code, réponse)"""
         if (methode, chemin) == ("GET", "/sante"):
-            return 200, {"ok": True, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "parties": len(s.parties)}
+            with s.verrou:
+                return 200, s.sante()
+        if (methode, chemin) == ("POST", "/demo"):
+            s.lancer_demo()
+            return 200, {"ok": True}
         with s.verrou:
-            if (methode, chemin) == ("POST", "/parties"):
-                if len(s.parties) >= PARTIES_MAX:
-                    raise Refus("trop de parties ouvertes : supprimer les parties finies")
-                p = moteur.Partie(s.cerveau, d.get("joueurs"), d.get("reglages"))
-                s.parties[p.id] = p
-                return 201, {"partie": p.id}
-            if (methode, chemin) == ("GET", "/parties"):
-                return 200, {"parties": [{"partie": p.id, "finie": f, "joueurs": len(p.joueurs), "evenements": p.numero} for f, L in ((False, s.parties), (True, s.finies)) for p in reversed(L.values())]}
-            if (methode, chemin) == ("GET", "/reseau"):
-                return 200, s.cerveau.etat()
-            if (methode, chemin) == ("POST", "/apprendre"):
-                return 200, s.cerveau.apprendre()
-            if (methode, chemin) == ("POST", "/version"):
-                v = d.get("version")
-                if isinstance(v, bool) or not isinstance(v, int):
-                    raise Refus("« version » doit être un entier")
-                s.cerveau.revenir(v)
-                return 200, {"version": v}
-            m = re.fullmatch(r"/parties/([^/]+)(/evenements|/retours|/suivi|/joueurs)?", chemin)
-            if m:
-                if (methode, m[2]) == ("GET", "/suivi") and (p := s.parties.get(m[1]) or s.finies.get(m[1])):
-                    n = (q or {}).get("depuis", ["0"])[0]
-                    if not n.isdecimal():
-                        raise Refus("« depuis » doit être un entier")
-                    return 200, {**p.suivi(int(n)), "finie": m[1] in s.finies}
-                p = s.parties.get(m[1])
-                if not p:
-                    return 404, {"erreur": "partie inconnue (les parties sont perdues au redémarrage du service)"}
-                if (methode, m[2]) == ("POST", "/evenements"):
-                    return 200, p.evenement(d)
-                if (methode, m[2]) == ("POST", "/retours"):
-                    p.retour(d.get("id"), d.get("voulait_parler"))
-                    return 200, {"ok": True}
-                if (methode, m[2]) == ("POST", "/joueurs"):
-                    p.regler(d.get("nom"), d.get("sensibilite"))
-                    return 200, {"ok": True}
-                if (methode, m[2]) == ("DELETE", None):
-                    s.finies[m[1]] = s.parties.pop(m[1])          # les dernières restent consultables dans le tableau de bord
-                    while len(s.finies) > FINIES_MAX:
-                        del s.finies[next(iter(s.finies))]
-                    return 200, {"ok": True}
+            r = s._traiter(methode, chemin, d, q or {})
+            if methode != "GET" and r[0] < 400:
+                s._bouge()
+            return r
+
+    def _traiter(s, methode, chemin, d, q):
+        if (methode, chemin) == ("POST", "/parties"):
+            return 201, {"partie": s._creer(d).id}
+        if (methode, chemin) == ("GET", "/parties"):
+            return 200, {"parties": s._liste()}
+        if (methode, chemin) == ("GET", "/reseau"):
+            return 200, s.cerveau.etat()
+        if (methode, chemin) == ("POST", "/apprendre"):
+            r = s.cerveau.apprendre()
+            if r["appris"]:
+                s.compter("entrainements")
+            return 200, r
+        if (methode, chemin) == ("POST", "/version"):
+            v = d.get("version")
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise Refus("« version » doit être un entier")
+            s.cerveau.revenir(v)
+            return 200, {"version": v}
+        m = re.fullmatch(r"/parties/([^/]+)(/evenements|/retours|/suivi|/joueurs)?", chemin)
+        if not m:
+            return 404, {"erreur": "adresse inconnue, voir docs/API.md"}
+        if (methode, m[2]) == ("GET", "/suivi"):
+            r = s._suivi(m[1], entier(q, "depuis"))
+            return (200, r) if r else (404, {"erreur": "partie inconnue"})
+        p = s.parties.get(m[1])
+        if not p:
+            return 404, {"erreur": "partie inconnue (les parties sont perdues au redémarrage du service)"}
+        if (methode, m[2]) == ("POST", "/evenements"):
+            if not p.essai:
+                s.compter("evenements")
+            t = time.perf_counter()
+            paroles, p.actif = p.compte["paroles"], time.time()
+            r = p.evenement(d)
+            s.durees.append((time.perf_counter() - t) * 1000)
+            if not p.essai and p.compte["paroles"] > paroles:
+                s.compter("paroles")
+            return 200, r
+        if (methode, m[2]) == ("POST", "/retours"):
+            p.retour(d.get("id"), d.get("voulait_parler"))
+            return 200, {"ok": True}
+        if (methode, m[2]) == ("POST", "/joueurs"):
+            p.regler(d.get("nom"), d.get("sensibilite"))
+            return 200, {"ok": True}
+        if (methode, m[2]) == ("DELETE", None):
+            s._finir(m[1])
+            return 200, {"ok": True}
         return 404, {"erreur": "adresse inconnue, voir docs/API.md"}
 
 
-def gestionnaire(service, jeton=None):
+def entier(q, nom):
+    n = q.get(nom, ["0"])[0]
+    if not re.fullmatch(r"[0-9]{1,12}", n):
+        raise Refus(f"« {nom} » doit être un entier")
+    return int(n)
+
+
+class UnSeul:
+    """Mode simple : une application, un jeton facultatif."""
+
+    def __init__(s, service, jeton=None):
+        s.service, s.jeton, s.ouvert = service, jeton, not jeton
+
+    def trouver(s, porteur):
+        return s.service if not s.jeton or hmac.compare_digest(porteur.encode(), s.jeton.encode()) else None
+
+    def valable(s, porteur, service):
+        return True
+
+    def sauver(s):
+        s.service.sauver()
+
+
+def gestionnaire(acces):
     class G(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
+        protocol_version, server_version, sys_version = "HTTP/1.1", "Awaike", ""
         timeout = 30
 
         def _repondre(s, code, d):
@@ -79,6 +201,7 @@ def gestionnaire(service, jeton=None):
             s.send_response(code)
             s.send_header("Content-Type", "application/json; charset=utf-8")
             s.send_header("Content-Length", str(len(corps)))
+            s.send_header("Cache-Control", "no-store")
             s.end_headers()
             s.wfile.write(corps)
 
@@ -88,7 +211,7 @@ def gestionnaire(service, jeton=None):
                 corps = f.read()
             s.send_response(200)
             for k, v in (("Content-Type", genre + "; charset=utf-8"), ("Content-Length", str(len(corps))), ("Cache-Control", "no-cache"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
-                         ("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")):
+                         ("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")):
                 s.send_header(k, v)
             s.end_headers()
             s.wfile.write(corps)
@@ -97,7 +220,43 @@ def gestionnaire(service, jeton=None):
             """Empêche un autre site, ouvert dans le même navigateur, de lire ou de piloter le service."""
             hote = s.headers.get("Host") or ""
             origine = s.headers.get("Origin")
-            return (not jeton and urlsplit("//" + hote).hostname not in LOCAL) or (origine and urlsplit(origine).netloc != hote)
+            return (acces.ouvert and urlsplit("//" + hote).hostname not in LOCAL) or (origine and urlsplit(origine).netloc != hote)
+
+        def _flux(s, service, q):
+            """Tableau de bord en direct : une ligne « data: » à chaque changement, un signe de vie toutes les 15 s."""
+            partie, vu, id, n = q.get("partie", [""])[0], None, None, entier(q, "depuis")
+            with service.verrou:
+                if service.flux_ouverts >= FLUX_MAX:
+                    raise Trop("trop de tableaux de bord ouverts")
+                service.flux_ouverts += 1
+            try:
+                s.close_connection = True
+                s.send_response(200)
+                for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"), ("Connection", "close")):
+                    s.send_header(k, v)
+                s.end_headers()
+                id = q.get("connue", [""])[0] or None                  # partie déjà affichée jusqu'à « depuis »
+                while acces.valable(s._porteur(), service):          # une clé révoquée ferme aussi les pages ouvertes
+                    with service.change:
+                        if service.numero == vu:
+                            service.change.wait(15)
+                        nouveau = service.numero != vu
+                        if nouveau:
+                            vu = service.numero
+                            id2, etat = service.instant(partie, lambda x: n if x == id else 0)
+                            if id2 != id:
+                                id, n = id2, 0
+                            if etat["suivi"] and etat["suivi"]["historique"]:
+                                n = etat["suivi"]["historique"][-1]["n"]
+                    s.wfile.write(b"data: " + json.dumps(etat, ensure_ascii=False).encode() + b"\n\n" if nouveau else b": vivant\n\n")
+                    s.wfile.flush()
+                    time.sleep(0.05)                                   # regroupe les rafales
+            finally:
+                with service.verrou:
+                    service.flux_ouverts -= 1
+
+        def _porteur(s):
+            return (s.headers.get("Authorization") or "").removeprefix("Bearer ")
 
         def _tout(s):
             try:
@@ -113,17 +272,24 @@ def gestionnaire(service, jeton=None):
             u = urlsplit(s.path)
             if s.command == "GET" and u.path in PAGES:
                 return s._page(u.path)
-            if jeton and not hmac.compare_digest((s.headers.get("Authorization") or "").encode(), f"Bearer {jeton}".encode()):
-                return s._repondre(401, {"erreur": "jeton absent ou incorrect"})
             try:
+                service = acces.trouver(s._porteur())
+                if not service:
+                    if (s.command, u.path) == ("GET", "/sante") and not s._porteur():
+                        return s._repondre(200, {"ok": True})          # pour la surveillance, sans rien révéler
+                    return s._repondre(401, {"erreur": "clé absente ou incorrecte"})
+                if (s.command, u.path) == ("GET", "/flux"):
+                    return s._flux(service, parse_qs(u.query))
                 d = json.loads(brut) if brut else {}
                 if not isinstance(d, dict):
                     raise Refus("un objet JSON est attendu")
                 r = service.traiter(s.command, u.path, d, parse_qs(u.query))
             except Refus as e:
-                r = 400, {"erreur": str(e)}
+                r = 429 if isinstance(e, Trop) else 400, {"erreur": str(e)}
             except ValueError:
                 r = 400, {"erreur": "JSON illisible"}
+            except (ConnectionError, TimeoutError):
+                return
             except Exception as e:
                 print("erreur interne :", repr(e), file=sys.stderr)
                 r = 500, {"erreur": "erreur interne du service"}
@@ -145,29 +311,56 @@ class Serveur(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def lancer(hote="127.0.0.1", port=8787, dossier=None, jeton=None):
-    if hote not in LOCAL and not jeton:
-        raise SystemExit("Refus d'écouter hors de cette machine sans jeton : définir VEILLE_JETON.")
-    service = Service(dossier)
-    srv = Serveur((hote, port), gestionnaire(service, jeton))
-    srv.service = service
+def lancer(hote="127.0.0.1", port=8787, dossier=None, jeton=None, acces=None):
+    """acces : comptes.Comptes pour plusieurs clients ; sinon une seule application."""
+    if not acces:
+        if hote not in LOCAL and not jeton:
+            raise SystemExit("Refus d'écouter hors de cette machine sans jeton : définir VEILLE_JETON.")
+        acces = UnSeul(Service(dossier), jeton)
+    srv = Serveur((hote, port), gestionnaire(acces))
+    srv.acces, srv.service = acces, getattr(acces, "service", None)
     return srv
 
 
-if __name__ == "__main__":
-    a = argparse.ArgumentParser()
+def principal(args=None, dossier=os.path.join(ICI, "donnees")):
+    a = argparse.ArgumentParser(prog="awaike")
     a.add_argument("--hote", default="127.0.0.1")
     a.add_argument("--port", type=int, default=8787)
-    a.add_argument("--dossier", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "donnees"))
-    a.add_argument("--demo", action="store_true")
-    a = a.parse_args()
+    a.add_argument("--dossier", default=dossier)
+    a.add_argument("--demo", action="store_true", help="de faux joueurs jouent en boucle ; rien n'est enregistré")
+    a.add_argument("--saas", action="store_true", help="plusieurs clients, une clé chacun")
+    a = a.parse_args(args)
     print("Préparation du réseau…", flush=True)
-    srv = lancer(a.hote, a.port, None if a.demo else a.dossier, os.environ.get("VEILLE_JETON"))
-    if a.demo:
-        import partie_simulee
-        threading.Thread(target=partie_simulee.demo, args=(srv.service,), daemon=True).start()
+    if a.saas:
+        import comptes
+        acces = comptes.Comptes(a.dossier)
+        moteur.ReseauDebat()                            # pré-entraînement fait une fois pour tous les clients
+        srv = lancer(a.hote, a.port, acces=acces)
+        print(f"Clients actifs : {len(acces.lister())}. Créer une clé : python -m awaike cle creer NOM --dossier {a.dossier}", flush=True)
+    else:
+        srv = lancer(a.hote, a.port, None if a.demo else a.dossier, os.environ.get("VEILLE_JETON"))
+        if a.demo:
+            threading.Thread(target=partie_simulee.demo, args=(srv.service,), daemon=True).start()
     print(f"Prêt. Tableau de bord : http://{a.hote}:{a.port}/", flush=True)
+
+    def arret(*_):
+        raise KeyboardInterrupt
+
+    def sauver():
+        while True:
+            time.sleep(30)
+            srv.acces.sauver()
+
+    signal.signal(signal.SIGTERM, arret)
+    threading.Thread(target=sauver, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        srv.acces.sauver()
+
+
+if __name__ == "__main__":
+    import serveur                                      # le même module que celui vu par comptes.py
+    serveur.principal()

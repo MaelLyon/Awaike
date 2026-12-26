@@ -128,9 +128,10 @@ assert not c.apprendre()["appris"]
 for i in range(8):
     simuler.debat(c, i)
 avant = c.reseau.p["V"].copy()
-assert c.apprendre() == {"appris": True, "version": 1, "retours": len(c.retours)}
+r = c.apprendre()
+assert (r["appris"], r["version"], r["retours"]) == (True, 1, len(c.retours)) and r["controle"]["entraine"] > r["controle"]["depart"], r
 c2 = Cerveau(dos)
-assert c2.version == 1 and len(c2.retours) == len(c.retours) and (c2.reseau.p["V"] == c.reseau.p["V"]).all()
+assert c2.controles[1]["retours"] == len(c.retours) and c2.version == 1 and len(c2.retours) == len(c.retours) and (c2.reseau.p["V"] == c.reseau.p["V"]).all()
 c2.revenir(0)
 assert (c2.reseau.p["V"] == avant).all() and refuse(c2.revenir, 9)
 shutil.rmtree(dos)

@@ -18,36 +18,46 @@ Awaike (« le Veilleur » dans le code et les documents) est une IA « en veille
 2. [docs/API.md](docs/API.md) : le contrat HTTP complet.
 3. [docs/FONCTIONNEMENT.md](docs/FONCTIONNEMENT.md) : comment la décision est prise, et ses limites.
 
-## Démarrer (Python 3.10 ou plus)
+## Trois façons de l'utiliser
+
+| | Démarrer |
+|---|---|
+| **Local**, avec tableau de bord | `awaike local` |
+| **Code uniquement**, en Python | `from awaike import Awaike` |
+| **SaaS**, une clé par client | `awaike saas`, ou Docker avec HTTPS dans [`deploiement/`](deploiement/) |
+
+Détails et limites de chacune : **[docs/MODES.md](docs/MODES.md)**. Idées pour la suite : [docs/IDEES.md](docs/IDEES.md).
+
+## Essayer (Python 3.10 ou plus)
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r debat/requirements.txt
+python3 -m venv .venv && .venv/bin/pip install .
 ```
 ```bash
-.venv/bin/python debat/partie_simulee.py
-```
-```bash
-.venv/bin/python debat/serveur.py
+.venv/bin/awaike local
 ```
 
-La deuxième commande joue un débat entre faux joueurs ; la troisième lance le service et son tableau de bord sur http://127.0.0.1:8787.
+Puis ouvrir http://127.0.0.1:8787 et cliquer sur « Lancer une démonstration ».
 
 ## Tableau de bord
 
-Pour le voir vivre sans aucune application, avec de faux joueurs :
+Il se met à jour à chaque événement, sans recharger ni interroger le service en boucle.
 
-```bash
-.venv/bin/python debat/serveur.py --demo
-```
+- **En direct** : appels au LLM et appels évités, qui a la parole et depuis quand, envie de chacun, débat filtrable, retour en arrière.
+- **Joueurs** : temps de parole, passes, votes, délai de réponse, sensibilité réglable, qui vise qui.
+- **Réseau** : schéma, curseurs d'essai, effet de chaque signal, ce que l'entraînement a changé.
+- **Apprentissage** : réveils inutiles au fil du temps, note de chaque version sur des cas cachés.
+- **Service** : temps de calcul, consommation du mois, parties, téléchargement.
 
-Puis ouvrir http://127.0.0.1:8787 : envie de parler de chaque joueur, débat en direct avec la raison de chaque prise de parole, appels au LLM, réveils inutiles, réseau de neurones, sensibilité et entraînement.
-
-Sans partie en cours, la page montre quand même le réseau, un curseur par signal pour essayer, et l'entraînement. La partie suivante s'affiche toute seule.
+Des alertes signalent un joueur qui monopolise la parole, un LLM qui ne répond plus, trop de réveils inutiles ou un réseau anormal.
 
 ## Tests
 
 ```bash
 .venv/bin/python debat/test_debat.py
+```
+```bash
+.venv/bin/python debat/test_modes.py
 ```
 ```bash
 node poc_taches/test_front.js

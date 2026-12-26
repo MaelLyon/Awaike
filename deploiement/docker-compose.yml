@@ -1,0 +1,16 @@
+# Awaike en ligne, avec HTTPS automatique. Voir docs/MODES.md.
+services:
+  awaike:
+    build: { context: .., dockerfile: deploiement/Dockerfile }
+    restart: unless-stopped
+    volumes: ["donnees:/donnees"]
+    # aucun port publié : seul Caddy y accède
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAINE: ${DOMAINE:?indiquer le nom de domaine, ex. DOMAINE=awaike.exemple.fr}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [awaike]
+volumes: { donnees: {}, caddy: {} }

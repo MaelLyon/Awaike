@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "awaike"
+version = "0.2.0"
+description = "Un petit réseau de neurones décide quand réveiller un LLM"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pyyaml"]
+
+[project.scripts]
+awaike = "awaike.__main__:principal"
+
+[tool.setuptools]
+packages = ["awaike", "awaike.debat", "awaike.debat.tableau", "awaike.poc_taches", "awaike.poc_taches.front"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"awaike" = "awaike"
+"awaike.debat" = "debat"
+"awaike.debat.tableau" = "debat/tableau"
+"awaike.poc_taches" = "poc_taches"
+"awaike.poc_taches.front" = "poc_taches/front"
+
+[tool.setuptools.package-data]
+"awaike.debat.tableau" = ["*.html", "*.js", "*.css"]
+"awaike.poc_taches.front" = ["moteur.js"]

@@ -1,6 +1,6 @@
 """Débat libre entre joueurs IA : à chaque événement, un petit réseau mesure l'envie de parler de chaque joueur,
 et un arbitre donne la parole à la plus forte envie. Aucun appel à un LLM ici : c'est l'application qui fait parler le joueur."""
-import json, math, os, re, sys, time, unicodedata, uuid
+import copy, json, math, os, re, sys, time, unicodedata, uuid
 
 import numpy as np
 
@@ -84,7 +84,7 @@ class Cerveau:
     MINIMUM = 20
 
     def __init__(s, dossier=None, couches=None):
-        s.reseau, s.dossier, s.retours, s.version = ReseauDebat(couches), dossier, [], 0
+        s.reseau, s.dossier, s.retours, s.version, s.controles = ReseauDebat(couches), dossier, [], 0, {}
         if dossier:
             os.makedirs(dossier, exist_ok=True)
             if os.path.exists(s._f("retours.jsonl")):
@@ -92,6 +92,10 @@ class Cerveau:
                     s.retours = [json.loads(l) for l in f if l.strip()]
                 if any(r["signaux"] != NOMS for r in s.retours):
                     raise RuntimeError("retours.jsonl vient d'une version avec d'autres signaux : déplacez-le")
+            for v in s.versions():
+                if os.path.exists(s._f(f"debat_v{v:03d}.json")):
+                    with open(s._f(f"debat_v{v:03d}.json"), encoding="utf8") as f:
+                        s.controles[v] = json.load(f)
             if s.versions():
                 s.revenir(s.versions()[-1])
 
@@ -103,10 +107,32 @@ class Cerveau:
 
     def etat(s):
         """Le réseau et ses versions, pour le tableau de bord."""
-        p, n = s.reseau.p, len(s.reseau.couches)
+        n = len(s.reseau.couches)
+        js = lambda p: {"U": [p[f"U{i}"].tolist() for i in range(n)], "u": [p[f"u{i}"].tolist() for i in range(n)], "V": p["V"].tolist(), "v": float(p["v"])}
         oui = sum(r["Y"] for r in s.retours)
         return {"version": s.version, "versions": [0, *s.versions()], "oui": oui, "non": len(s.retours) - oui, "minimum": s.MINIMUM, "signaux": {k: v[2] for k, v in SIGNAUX.items()}, "importances": [v[0] for v in SIGNAUX.values()], "signe": s.reseau.signe.tolist(),
-                "p": {"U": [p[f"U{i}"].tolist() for i in range(n)], "u": [p[f"u{i}"].tolist() for i in range(n)], "V": p["V"].tolist(), "v": float(p["v"])}}
+                "controles": s.controles, "suite": [int(r["Y"]) for r in s.retours[-200:]], "p": js(s.reseau.p), "p0": js(s.reseau.p0) if s.version else None}
+
+    def essai(s):
+        """Le même réseau, sans rien enregistrer ni apprendre : pour les démonstrations."""
+        c = copy.copy(s)
+        c.dossier, c.retours = None, []
+        return c
+
+    def _controle(s):
+        """Le même entraînement sans un quart des retours, puis jugé sur ce quart jamais vu, face au réseau de départ.
+        Note : moyenne des bonnes décisions sur « voulait parler » et sur « a passé », pour que dire toujours oui ne rapporte que 50 %."""
+        Y = np.array([r["Y"] for r in s.retours])
+        cache = np.zeros(len(Y), bool)
+        for v in (True, False):
+            cache[np.flatnonzero(Y == v)[::4]] = True
+        t = lambda m: [np.array([r[k] for r, x in zip(s.retours, m) if x], float) for k in "XAS"]
+        r = copy.copy(s.reseau)
+        note = lambda: float(np.mean([((r.envies(*t(cache)) > 0.5) == Y[cache])[Y[cache] == v].mean() for v in (True, False)]))
+        r.neuf()
+        depart = note()
+        r.apprendre(*t(~cache), Y[~cache])
+        return {"exemples": int(cache.sum()), "depart": round(depart, 3), "entraine": round(note(), 3)}
 
     def retour(s, X, A, S, voulait):
         r = {"signaux": NOMS, "X": [round(float(x), 4) for x in X], "A": list(A), "S": S, "Y": bool(voulait)}
@@ -120,11 +146,15 @@ class Cerveau:
         non = len(s.retours) - oui
         if len(s.retours) < s.MINIMUM or min(oui, non) < 4:
             return {"appris": False, "version": s.version, "raison": f"il faut au moins {s.MINIMUM} retours, dont 4 de chaque sorte ({oui} « voulait parler », {non} « a passé »)"}
+        controle = s._controle()
         s.reseau.apprendre(*([r[k] for r in s.retours] for k in "XASY"))
         s.version = max([s.version, *s.versions()]) + 1
+        s.controles[s.version] = {**controle, "retours": len(s.retours)}
         if s.dossier:
             np.savez(s._f(f"debat_v{s.version:03d}.npz"), **s.reseau.p)
-        return {"appris": True, "version": s.version, "retours": len(s.retours)}
+            with open(s._f(f"debat_v{s.version:03d}.json"), "w", encoding="utf8") as f:
+                json.dump(s.controles[s.version], f)
+        return {"appris": True, "version": s.version, "retours": len(s.retours), "controle": controle}
 
     def revenir(s, v):
         """version 0 = pré-entraînement seul"""
@@ -254,6 +284,7 @@ class Partie:
         h.update({k: e[k] for k in ("auteur", "joueur", "cible", "pour", "force", "texte", "phase") if e.get(k) is not None})
         if e["type"] == "message":
             voient = s.messages[-1][2]
+            h["vise"] = s.vise
             h["prive"] = None if len(voient) == len(s.joueurs) else sorted(voient)
         if avant and e["type"] in ("message", "passe") and s.attendu is not avant:
             h["reponse_a"] = avant["id"]
@@ -290,6 +321,7 @@ class Partie:
             for n in vise:
                 s._joueur(n, "vise", False)
         s.messages.append((j.nom, texte, voient))
+        s.vise = vise
         if not (s.debat and public):                  # la nuit ou en privé : retenu pour la lecture, sans effet sur l'envie de parler
             return
         s.paroles += 1

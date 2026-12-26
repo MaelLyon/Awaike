@@ -55,7 +55,7 @@ def demo(service, vitesse=1.0, parties=None):
     while parties is None or faites < parties:
         faites += 1
         vivants = [n for n, _ in JOUEURS]
-        id = service.traiter("POST", "/parties", {"joueurs": [{"nom": n, "sensibilite": s} for n, s in JOUEURS], "reglages": {"max_paroles": 16, "silence_secondes": max(0.1, 8 / vitesse), "cloture_secondes": max(0.2, 16 / vitesse)}})[1]["partie"]
+        id = service.creer({"joueurs": [{"nom": n, "sensibilite": s} for n, s in JOUEURS], "reglages": {"max_paroles": 16, "silence_secondes": max(0.1, 8 / vitesse), "cloture_secondes": max(0.2, 16 / vitesse)}}, essai=True).id
         envoyer = lambda **e: service.traiter("POST", f"/parties/{id}/evenements", e)[1]
         loups = [str(x) for x in g.choice(vivants, 2, replace=False)]
         for _ in range(3):
