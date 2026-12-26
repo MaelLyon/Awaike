@@ -20,6 +20,7 @@ SIGNAUX = {
     "vient_de_parler": (0.90, "baisse", "je viens de parler ou de passer mon tour"),
 }
 NOMS = list(SIGNAUX)
+MEMOIRE = 600          # événements gardés par partie pour le tableau de bord
 TONS = {"accuse", "question", "defend", "mentionne"}
 REGLAGES = {
     "silence_secondes": 20,    # durée au bout de laquelle le silence compte pleinement
@@ -92,6 +93,13 @@ class Cerveau:
 
     def versions(s):
         return sorted(int(m[1]) for f in os.listdir(s.dossier) if (m := re.fullmatch(r"debat_v(\d+)\.npz", f))) if s.dossier else []
+
+    def etat(s):
+        """Le réseau et ses versions, pour le tableau de bord."""
+        p, n = s.reseau.p, len(s.reseau.couches)
+        oui = sum(r["Y"] for r in s.retours)
+        return {"version": s.version, "versions": [0, *s.versions()], "oui": oui, "non": len(s.retours) - oui, "minimum": s.MINIMUM, "signaux": {k: v[2] for k, v in SIGNAUX.items()}, "signe": s.reseau.signe.tolist(),
+                "p": {"U": [p[f"U{i}"].tolist() for i in range(n)], "u": [p[f"u{i}"].tolist() for i in range(n)], "V": p["V"].tolist(), "v": float(p["v"])}}
 
     def retour(s, X, A, S, voulait):
         r = {"signaux": NOMS, "X": [round(float(x), 4) for x in X], "A": list(A), "S": S, "Y": bool(voulait)}
@@ -189,6 +197,7 @@ class Partie:
         s.debat, s.duree, s.t0, s.dernier, s.paroles = False, None, 0.0, 0.0, 0
         s.ouvert = False
         s.votes, s.messages, s.attendu, s.decisions, s.vus, s.n = {}, [], None, {}, {}, 0
+        s.historique, s.lignes, s.numero, s.compte = [], None, 0, {"paroles": 0, "passes": 0, "sondages": 0}
 
     def _joueur(s, nom, champ="joueur", vivant=True):
         j = s.joueurs.get(nom) if isinstance(nom, str) else None
@@ -221,11 +230,37 @@ class Partie:
              "interet": s._interet, "information": s._information, "tic": lambda e, t: None}.get(e.get("type") if isinstance(e.get("type"), str) else None)
         if not f:
             raise Refus("« type » doit être message, passe, vote, elimination, phase, interet, information ou tic")
+        avant, s.lignes = s.attendu, None
         f(e, t)
         d = s._decider(t)
+        s._retenir(e, t, d, avant)
         if cle is not None:
             s.vus[cle] = d
         return d
+
+    def _retenir(s, e, t, d, avant):
+        """Pour le tableau de bord. Les attentes sans rien de neuf ne sont pas gardées."""
+        if e["type"] == "tic" and d["decision"] in ("attendre", "hors_debat"):
+            return
+        s.numero += 1
+        h = {"n": s.numero, "t": round(t, 2), "type": e["type"], "decision": {k: d[k] for k in ("decision", "id", "joueur", "envie", "raisons", "raison") if k in d}, "lignes": s.lignes}
+        h.update({k: e[k] for k in ("auteur", "joueur", "cible", "pour", "force", "texte", "phase") if e.get(k) is not None})
+        if e["type"] == "message":
+            voient = s.messages[-1][2]
+            h["prive"] = None if len(voient) == len(s.joueurs) else sorted(voient)
+        if avant and e["type"] in ("message", "passe") and s.attendu is not avant:
+            h["reponse_a"] = avant["id"]
+            s.compte["paroles" if e["type"] == "message" else "passes"] += 1
+        s.historique.append(h)
+        del s.historique[:-MEMOIRE]
+
+    def suivi(s, depuis=0):
+        """État complet, secrets compris : réservé à la personne qui règle le service."""
+        return {"partie": s.id, "debat": s.debat, "paroles": s.paroles, "max_paroles": int(s.r["max_paroles"]), "attendu": s.attendu and s.attendu["joueur"], "compte": s.compte, "votes": s.votes,
+                "joueurs": [{"nom": j.nom, "vivant": j.vivant, "humain": j.humain, "sensibilite": j.S} for j in s.joueurs.values()], "historique": [h for h in s.historique if h["n"] > depuis]}
+
+    def regler(s, nom, sensibilite):
+        s._joueur(nom, "nom", False).S = nombre(sensibilite, 0, 1, "sensibilite")
 
     def _message(s, e, t):
         j = s._joueur(e.get("auteur"), "auteur")
@@ -324,6 +359,7 @@ class Partie:
         A, S = np.array([j.A for j in L]), np.array([j.S for j in L])
         P = s.cerveau.reseau.envies(X, A, S)
         envies = {j.nom: round(float(p), 3) for j, p in zip(L, P)}
+        s.lignes = {j.nom: {"P": envies[j.nom], "X": [round(float(v), 3) for v in x], "A": j.A, "S": j.S} for j, x in zip(L, X)}
         k = int(s.g.choice(np.flatnonzero((P >= P.max() - 0.02) & ((P > 0.5) == (P.max() > 0.5)))))      # quasi-égalité : tirage au sort
         ouvrir = P[k] <= 0.5 and not s.paroles and not s.ouvert and t - s.dernier >= s.r["cloture_secondes"]
         if P[k] > 0.5 or ouvrir:             # que des timides : l'arbitre désigne une fois le plus motivé pour ouvrir le débat
@@ -342,6 +378,7 @@ class Partie:
             muets = [i for i in range(len(L)) if P[i] <= 0.5]
             if muets:
                 i = int(s.g.choice(muets))
+                s.compte["sondages"] += 1
                 d["sondage"] = {"id": s._noter(X[i], L[i]), "joueur": L[i].nom}
         return d
 

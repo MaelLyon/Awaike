@@ -30,7 +30,17 @@ python3 -m venv .venv && .venv/bin/pip install -r debat/requirements.txt
 .venv/bin/python debat/serveur.py
 ```
 
-La deuxième commande joue un débat entre faux joueurs ; la troisième lance le service sur http://127.0.0.1:8787.
+La deuxième commande joue un débat entre faux joueurs ; la troisième lance le service et son tableau de bord sur http://127.0.0.1:8787.
+
+## Tableau de bord
+
+Pour le voir vivre sans aucune application, avec de faux joueurs :
+
+```bash
+.venv/bin/python debat/serveur.py --demo
+```
+
+Puis ouvrir http://127.0.0.1:8787 : envie de parler de chaque joueur, débat en direct avec la raison de chaque prise de parole, appels au LLM, réveils inutiles, réseau de neurones, sensibilité et entraînement.
 
 ## Tests
 

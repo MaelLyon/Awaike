@@ -9,12 +9,19 @@ JSON en UTF-8, 256 Ko au maximum par requête. Si `VEILLE_JETON` est défini, aj
 | `POST /parties/{partie}/evenements` | un événement | une décision |
 | `POST /parties/{partie}/retours` | `{id, voulait_parler}` | `{ok}` (réponse à un sondage) |
 | `DELETE /parties/{partie}` | | `{ok}` |
+| `GET /` | | le tableau de bord (page web) |
+| `GET /parties` | | `{parties: [{partie, finie, joueurs, evenements}]}` |
+| `GET /parties/{partie}/suivi?depuis=N` | | état et événements après le numéro N, **secrets compris** |
+| `POST /parties/{partie}/joueurs` | `{nom, sensibilite}` | `{ok}` : change la sensibilité en cours de partie |
+| `GET /reseau` | | version, retours et poids du réseau |
 | `POST /apprendre` | | `{appris, version, raison?}` |
 | `POST /version` | `{version}` | `{version}` (0 = réseau de départ) |
 
-Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (jeton), 404 (partie ou adresse inconnue), 413 (trop long), 500.
+Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (jeton), 403 (adresse ou origine refusée), 404 (partie ou adresse inconnue), 413 (trop long), 500.
 
-Les parties sont en mémoire : un redémarrage les perd. Les retours et les versions du réseau sont conservés dans `debat/donnees/`.
+Sans jeton, le service ne répond qu'aux adresses `localhost` et `127.0.0.1`. Avec ou sans jeton, il refuse les requêtes venant d'une autre page web.
+
+Les parties sont en mémoire : un redémarrage les perd. Les 20 dernières parties finies et les 600 derniers événements de chacune restent consultables dans le tableau de bord. Les retours et les versions du réseau sont conservés dans `debat/donnees/`.
 
 ## Joueur
 

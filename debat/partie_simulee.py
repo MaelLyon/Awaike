@@ -1,6 +1,6 @@
 """python debat/partie_simulee.py [graine] : un débat entre faux joueurs, sans LLM ni réseau.
 python debat/partie_simulee.py mesurer : les réveils inutiles baissent-ils quand le réseau apprend ?"""
-import os, sys
+import os, sys, time
 
 import numpy as np
 
@@ -47,6 +47,41 @@ def debat(cerveau, graine, montrer=False):
             passes += 1
             d = p.evenement({"type": "passe", "joueur": d["joueur"], "quand": t})
     return parles, passes, d["raison"], t
+
+
+def demo(service, vitesse=1.0, parties=None):
+    """Des parties fictives en boucle dans le service, pour voir le tableau de bord vivre. « vitesse » : accélération du temps."""
+    g, faites = np.random.default_rng(), 0
+    while parties is None or faites < parties:
+        faites += 1
+        vivants = [n for n, _ in JOUEURS]
+        id = service.traiter("POST", "/parties", {"joueurs": [{"nom": n, "sensibilite": s} for n, s in JOUEURS], "reglages": {"max_paroles": 16, "silence_secondes": max(0.1, 8 / vitesse), "cloture_secondes": max(0.2, 16 / vitesse)}})[1]["partie"]
+        envoyer = lambda **e: service.traiter("POST", f"/parties/{id}/evenements", e)[1]
+        loups = [str(x) for x in g.choice(vivants, 2, replace=False)]
+        for _ in range(3):
+            envoyer(type="phase", phase="autre")
+            victime = str(g.choice([n for n in vivants if n not in loups]))
+            if loups[0] in vivants:
+                envoyer(type="message", auteur=loups[0], texte=f"On élimine {victime} cette nuit.", visible_par=loups)
+            time.sleep(2 / vitesse)
+            envoyer(type="elimination", joueur=victime)
+            vivants.remove(victime)
+            for a in vivants[:3]:
+                envoyer(type="interet", joueur=a, pour=str(g.choice([n for n in vivants if n != a])), force=0.8)
+            d = envoyer(type="phase", phase="debat", duree=max(1, 90 / vitesse))
+            while d["decision"] in ("parler", "attendre"):
+                if d["decision"] == "attendre":
+                    time.sleep(d["relancer_dans"] / vitesse)
+                    d = envoyer(type="tic")
+                    continue
+                time.sleep(2.5 / vitesse)
+                with service.verrou:
+                    X = dict(zip(moteur.NOMS, service.parties[id].decisions[d["id"]][0]))
+                m = parler({**d, "_X": X}, g, vivants)
+                if m and g.random() < 0.3 and d["joueur"] in vivants:
+                    envoyer(type="vote", auteur=d["joueur"], cible=next(iter(m["vise"])))
+                d = envoyer(type="message", auteur=d["joueur"], **m) if m else envoyer(type="passe", joueur=d["joueur"])
+        service.traiter("DELETE", f"/parties/{id}", {})
 
 
 if __name__ == "__main__":

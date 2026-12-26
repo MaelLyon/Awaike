@@ -156,6 +156,42 @@ if shutil.which("node"):
     const e = await v.evenement(p, { type: 'tic' }).catch(e => e); if (e.code !== 404) throw Error('404 attendu');""" % (json.dumps("file://" + os.path.join(ICI, "clients", "veille.mjs")), json.dumps(url), json.dumps(J), json.dumps(REG))
     subprocess.run(["node", "--input-type=module", "-e", js], check=True, timeout=60)
     print("client JavaScript : tout est bon")
+# tableau de bord
+import http.client
+
+
+def http_brut(chemin, port=srv.server_address[1], methode="GET", **h):
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request(methode, chemin, headers={k.replace("_", "-"): x for k, x in h.items()})
+    r = c.getresponse()
+    return r.status, r.read().decode()
+
+
+assert [http_brut(x)[0] for x in ("/", "/tableau.js", "/moteur.js", "/parties", "/reseau", "/moteur.py", "/../moteur.py")] == [200, 200, 200, 401, 401, 401, 401]
+id = v.creer_partie(J)
+v.evenement(id, type="message", auteur="Léa", texte="secret", visible_par=["Zoé"])
+v.evenement(id, type="phase", phase="debat", quand=0)
+d = v.evenement(id, type="message", auteur="Léa", texte="Marc est un loup", quand=1)
+v.evenement(id, type="passe", joueur="Marc", quand=2)
+e = v.appel("GET", f"/parties/{id}/suivi")
+h = e["historique"]
+assert [x["type"] for x in h] == ["message", "phase", "message", "passe"] and h[0]["prive"] == ["Léa", "Zoé"] and h[2]["prive"] is None
+assert h[2]["lignes"]["Marc"]["P"] == d["envie"] and h[3]["reponse_a"] == d["id"] and e["compte"] == {"paroles": 0, "passes": 1, "sondages": 0}
+assert [x["n"] for x in v.appel("GET", f"/parties/{id}/suivi?depuis=3")["historique"]] == [4]
+v.appel("POST", f"/parties/{id}/joueurs", {"nom": "Marc", "sensibilite": 0.1})
+assert v.appel("GET", f"/parties/{id}/suivi")["joueurs"][1]["sensibilite"] == 0.1
+v.finir(id)
+assert v.appel("GET", f"/parties/{id}/suivi")["finie"] and len(v.appel("GET", "/reseau")["p"]["U"][0]) == 37
+# sans jeton : seule cette machine, et aucune autre page web, peut lire ou piloter le service
+libre = serveur.lancer(port=0)
+threading.Thread(target=libre.serve_forever, daemon=True).start()
+q = libre.server_address[1]
+assert http_brut("/parties", q)[0] == 200 and http_brut("/parties", q, Host="pirate.example")[0] == 403
+assert http_brut("/apprendre", q, "POST", Origin="http://pirate.example")[0] == 403 and http_brut("/apprendre", q, "POST", Origin=f"http://127.0.0.1:{q}")[0] == 200
+simuler.demo(libre.service, vitesse=400, parties=1)
+assert len(libre.service.finies) == 1
+libre.shutdown()
+print("tableau de bord : tout est bon")
 srv.shutdown()
 assert_hote = False
 try:
