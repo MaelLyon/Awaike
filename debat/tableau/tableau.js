@@ -19,10 +19,11 @@ async function tour() {
     if (!parties.length) { $('etat').textContent = "Service prêt. En attente d'une première partie."; $('tout').hidden = true; return; }
     if (E.suivre || !parties.some(p => p.partie === E.id)) { const p = parties.find(p => !p.finie) || parties[0]; if (p.partie !== E.id) changer(p.partie); }
     listeParties(parties);
-    const id = E.id, d = await appel(`parties/${id}/suivi?depuis=${E.H.at(-1)?.n ?? 0}`);
-    if (id !== E.id) return;
+    const H = E.H, d = await appel(`parties/${E.id}/suivi?depuis=${H.at(-1)?.n ?? 0}`);
+    if (H !== E.H) return;                       // la partie affichée a changé pendant la lecture
     const neuf = d.historique.length || !E.etat || JSON.stringify({ ...d, historique: 0 }) !== JSON.stringify({ ...E.etat, historique: 0 });
-    for (const h of d.historique) { E.H.push(h); if (h.reponse_a) E.evt[h.reponse_a] = h.type; }
+    // deux lectures peuvent se croiser : ignorer les événements déjà reçus
+    for (const h of d.historique) { if (h.n <= (E.H.at(-1)?.n ?? 0)) continue; E.H.push(h); if (h.reponse_a) E.evt[h.reponse_a] = h.type; }
     if (E.H.length > 600) E.H.splice(0, E.H.length - 600);
     E.etat = d; $('tout').hidden = false; if (neuf) dessiner();
   } catch (e) {
