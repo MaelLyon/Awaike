@@ -73,17 +73,31 @@ class Comptes:
             c = m and s.clients.get(m[1])
             if not c or not c["actif"] or not hmac.compare_digest(empreinte(cle), c["empreinte"]):
                 return None
-            t, (reste, vu) = time.monotonic(), s.seaux.get(m[1], (RESERVE, 0))
-            reste = min(RESERVE, reste + (t - vu) * DEBIT)
-            if reste < 1:
-                raise serveur.Trop("trop de demandes par seconde")
-            s.seaux[m[1]] = (reste - 1, t)
+            s._puiser(m[1])
             return s._service(m[1])
+
+    def _puiser(s, id):
+        t, (reste, vu) = time.monotonic(), s.seaux.get(id, (RESERVE, 0))
+        reste = min(RESERVE, reste + (t - vu) * DEBIT)
+        if reste < 1:
+            raise serveur.Trop("trop de demandes par seconde")
+        s.seaux[id] = (reste - 1, t)
+
+    def par_client(s, id):
+        """Pour les adresses signées, qui n'ont pas de clé."""
+        with s.verrou:
+            s._relire()
+            return s._service(id) if s.clients.get(id, {}).get("actif") else None
+
+    def admettre(s, id):
+        with s.verrou:
+            s._puiser(id)
 
     def _service(s, id):
         if id not in s.services:
             c = s.clients[id]
             s.services[id] = serveur.Service(os.path.join(s.dossier, "clients", id), "saas", c["nom"], c["limites"])
+            s.services[id].client = id
         return s.services[id]
 
     def charger(s):

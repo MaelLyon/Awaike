@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from awaike import Awaike, Refus, _M
 
-V, serveur, comptes = _M["veilles"], _M["serveur"], _M["comptes"]
+B_, V, serveur, comptes = _M["branchements"], _M["veilles"], _M["serveur"], _M["comptes"]
 C = {"tache": "incident", "besoin": "Préviens-moi si un incident se prépare.", "minimum_informations": 2, "decision": "reseau", "sensibilite": 0.5, "reveil": "application", "repos_minutes": 0, "entrees": {
     "latence": {"type": "metrique", "normal": 100, "alerte": 800, "importance": 0.8}, "tickets": {"type": "mots", "mots": ["lent", "ne répond"], "importance": 0.8}, "maintenance": {"type": "manuel", "valeur": 0, "effet": "baisse", "importance": 0.9}}}
 
@@ -88,7 +88,7 @@ time.sleep(3.5)                                                       # premier 
 assert len(hook) == 2 and hook[1][0] == "/w?cle=1" and hook[1][1]["indices"]["latence"] == 1 and w.etat()["liste"][0]["envoi"] == "transmis"
 for u in (url, "https://127.0.0.1/", "https://localhost/", "https://10.0.0.1/", "https://169.254.169.254/latest", "https://[::1]/", "https://[::ffff:10.0.0.1]/", "file:///etc/passwd"):
     try:
-        V.appeler(u, b"{}", True)
+        B_.requete(u, True, b"{}")
         assert False, u
     except ValueError as e:
         assert "refusée" in str(e) or "attendue" in str(e), (u, e)

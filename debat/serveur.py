@@ -2,7 +2,7 @@
   python debat/serveur.py [--port 8787] [--hote 127.0.0.1] [--dossier debat/donnees] [--demo]     une seule application
   python debat/serveur.py --saas [...]                                                            plusieurs clients, une clé chacun
 En mode simple, un jeton est exigé si la variable VEILLE_JETON est définie."""
-import argparse, collections, hmac, json, os, re, signal, sys, threading, time
+import argparse, collections, hmac, html, json, os, re, signal, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -49,6 +49,8 @@ class Service(veilles.Veilles):
 
     def sauver(s):
         with s.verrou:
+            for v in s.veilles.values():
+                v.garder_donnees()
             if not s.dossier or s.usage_ecrit:
                 return
             f = os.path.join(s.dossier, "usage.json")
@@ -105,17 +107,19 @@ class Service(veilles.Veilles):
 
     def instant_veilles(s, nom, vu):
         """Même chose pour les veilles. vu : {veille: dernier numéro déjà envoyé}"""
-        v = s.veilles.get(nom) or next(iter(s.veilles.values()), None)
+        v = None if nom == "-" else s.veilles.get(nom) or next(iter(s.veilles.values()), None)      # « - » : la vue d'ensemble
         r = {"service": s.sante(), "demo": s.essai_en_cours, "veilles": [x.resume() for x in s.veilles.values()], "veille": None}
         if v:
             r["complet"], depuis = v not in vu, vu.get(v, -1)
             vu.clear()
             vu[v] = len(v.journal) - 1
-            r["veille"] = v.detail(depuis)
+            r["veille"] = s.vue(v, depuis)
         return r
 
     def fermer(s):
         s.ferme = True
+        s.lectures.shutdown(wait=False, cancel_futures=True)
+        s.envois.shutdown(wait=False)
         s.sauver()
 
     def lancer_demo(s):
@@ -132,6 +136,10 @@ class Service(veilles.Veilles):
         if (methode, chemin) == ("POST", "/veilles"):
             v, neuve = s.poser(d)
             return (201 if neuve else 200), {"nom": v.nom, "creee": neuve}
+        if (methode, chemin) == ("POST", "/essayer-source"):
+            return 200, s.essayer_source(d)
+        if (methode, chemin) == ("POST", "/essayer-sortie"):
+            return 200, s.essayer_sortie(d)
         if (methode, chemin) == ("POST", "/demonstration"):
             s.demonstration()
             return 200, {"ok": True}
@@ -214,6 +222,12 @@ class UnSeul:
     def valable(s, porteur, service):
         return True
 
+    def par_client(s, id):
+        return s.service if id == "-" else None
+
+    def admettre(s, id):
+        pass
+
     def sauver(s):
         s.service.sauver()
 
@@ -294,6 +308,49 @@ def gestionnaire(acces):
                 with service.verrou:
                     service.flux_ouverts -= 1
 
+        def _signee(s, u, brut):
+            """/entrees/… et /avis/… : pas de clé, mais une adresse signée. -> True si la demande a été traitée"""
+            m = re.fullmatch(r"/entrees/(-|[0-9a-f]{12})\.([a-z0-9_-]{1,60})\.([0-9a-f]{40})", u.path)
+            a = re.fullmatch(r"/avis/(-|[0-9a-f]{12})\.([a-z0-9_-]{1,60})\.(\d{1,12})\.([0-9a-f]{40})", u.path)
+            if not m and not a:
+                return False
+            service = acces.par_client((m or a)[1])
+            attendu = service and (service.signer("entree", m[2]) if m else service.signer("avis", a[2], int(a[3])))
+            if not service or not hmac.compare_digest(attendu, (m or a)[4 if a else 3]):
+                s._repondre(404, {"erreur": "adresse inconnue"})
+                return True
+            acces.admettre((m or a)[1])
+            if m:
+                if s.command != "POST":
+                    raise Refus("envoyer les données avec POST")
+                s._repondre(200, service.recevoir_entree(m[2], brut, parse_qs(u.query)))
+                return True
+            with service.verrou:
+                v = service.veilles.get(a[2])
+                r = v and next((r for r in v.reveils if r["reveil"] == int(a[3])), None)
+                if not r:
+                    return s._avis("Ce réveil n'est plus disponible.") or True
+                if s.command == "POST":
+                    utile = parse_qs(brut.decode("utf8", "replace")).get("utile", [""])[0]
+                    if utile not in ("oui", "non"):
+                        raise Refus("« utile » doit être oui ou non")
+                    v.juger(r["reveil"], utile == "oui")
+                    service._bouge()
+                    return s._avis("Merci, c'est noté. Awaike en tiendra compte.") or True
+            s._avis(r["besoin"], True)                                 # la page demande un clic : l'aperçu automatique d'une messagerie ne répond pas à ta place
+            return True
+
+        def _avis(s, texte, question=False):
+            corps = ('<!DOCTYPE html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Awaike</title><style>:root{color-scheme:light dark}'
+                     'body{font:18px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 20px;background:light-dark(#fbfbf2,#0d1c24);color:light-dark(#13242e,#eaf3f2)}button{font:600 18px system-ui;padding:14px 26px;margin:12px 12px 0 0;border-radius:8px;border:2px solid;background:none;color:inherit;cursor:pointer}</style>'
+                     f'<h1>Awaike</h1><p>{html.escape(texte)}</p>' + ('<form method="post"><p>Ce réveil était-il utile ?</p><button name="utile" value="oui">Utile</button><button name="utile" value="non">Inutile</button></form>' if question else "")).encode()
+            s.send_response(200)
+            for k, v in (("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(corps))), ("Cache-Control", "no-store"), ("Referrer-Policy", "same-origin"), ("X-Content-Type-Options", "nosniff"),
+                         ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")):
+                s.send_header(k, v)
+            s.end_headers()
+            s.wfile.write(corps)
+
         def _porteur(s):
             return (s.headers.get("Authorization") or "").removeprefix("Bearer ")
 
@@ -312,6 +369,8 @@ def gestionnaire(acces):
             if s.command == "GET" and u.path in PAGES:
                 return s._page(u.path)
             try:
+                if s._signee(u, brut):
+                    return
                 service = acces.trouver(s._porteur())
                 if not service:
                     if (s.command, u.path) == ("GET", "/sante") and not s._porteur():
@@ -361,6 +420,8 @@ def lancer(hote="127.0.0.1", port=8787, dossier=None, jeton=None, acces=None):
         acces = UnSeul(Service(dossier), jeton)
     srv = Serveur((hote, port), gestionnaire(acces))
     srv.acces, srv.service = acces, getattr(acces, "service", None)
+    if srv.service and hote in LOCAL and not srv.service.adresse:
+        srv.service.adresse = "http://%s:%d" % srv.server_address[:2]
     return srv
 
 

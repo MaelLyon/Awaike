@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "awaike"
-version = "0.2.0"
+version = "0.3.0"
 description = "Un petit réseau de neurones décide quand réveiller un LLM"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,6 +12,7 @@ dependencies = ["numpy", "pyyaml", "tzdata"]
 
 [project.optional-dependencies]
 texte = ["sentence-transformers"]
+claude = ["anthropic>=1"]
 
 [project.scripts]
 awaike = "awaike.__main__:principal"

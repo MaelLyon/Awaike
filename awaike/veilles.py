@@ -1,16 +1,17 @@
 """Le cœur d'Awaike : des veilles vivantes. Une veille décrit un besoin et des sources ; elle reçoit des données, décide seule
 s'il faut réveiller un LLM, une application ou un workflow, puis apprend des réponses « utile » ou « inutile ».
 Le réseau, les règles et la validation viennent de poc_taches/veille.py."""
-import copy, datetime as dt, http.client, importlib.util, ipaddress, json, math, os, re, shutil, socket, ssl, threading, time
-from urllib.parse import urlsplit
+import copy, datetime as dt, hashlib, hmac, importlib.util, json, math, os, re, secrets, shutil, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
 import numpy as np
-import simulation, veille
+import branchements, simulation, veille
 from moteur import Refus
 
 ENTREES_MAX, VEILLES_MAX, HISTORIQUE, REVEILS = 12, 50, 300, 50
 A_PARTIR_DE, TOUS_LES = 10, 5          # apprentissage automatique : dès 10 réponses, puis toutes les 5
+MESURES = ("valeur", "variation", "inhabituel")
 GARDE = {"metrique": 5000, "texte": 200, "mots": 1000}
 MAINTENANT = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)      # heures internes en UTC
 
@@ -19,14 +20,17 @@ def epoque(t):
     return round(t.replace(tzinfo=dt.timezone.utc).timestamp(), 2)
 
 
-def verifier(cfg):
+def verifier(cfg, saas=False):
     """Configuration venue d'un client ou d'un LLM : tout ce qui est douteux est refusé avec une explication."""
     try:
         cfg = json.loads(json.dumps(cfg, allow_nan=False))
+        for x in cfg["entrees"].values():
+            if x.get("mesure") == "inhabituel":             # la normale est apprise, pas déclarée
+                x["normal"], x["alerte"] = 0, 1
         veille.valider(cfg)
         E = cfg["entrees"]
         ZoneInfo(cfg.get("fuseau", "Europe/Paris"))
-        durees = [cfg.get("repos_minutes", 60)] + [x.get(k, 60) for x in E.values() for k in ("memoire_minutes", "fraicheur_minutes")]
+        durees = [cfg.get("repos_minutes", 60)] + [x.get(k, 60) for x in E.values() for k in ("memoire_minutes", "fraicheur_minutes", "sur_minutes")]
         durees += [x.get("pendant_minutes", 0) for x in (next(iter(cfg["regle"].values())) if cfg["decision"] == "regle" else [])]
     except ValueError as e:
         raise Refus(str(e))
@@ -45,7 +49,22 @@ def verifier(cfg):
         raise Refus("« couches » : 3 couches de 64 neurones au plus")
     if any(x["type"] == "texte" for x in E.values()) and not importlib.util.find_spec("sentence_transformers"):
         raise Refus("les entrées « texte » demandent des modèles de langue locaux (pip install \"awaike[texte]\") ; « mots » fonctionne sans")
+    for n, x in E.items():
+        if x.get("mesure", "valeur") not in MESURES or (x["type"] != "metrique" and "mesure" in x):
+            raise Refus(f"{n} : « mesure » doit être {', '.join(MESURES)}, pour une métrique")
+        if "source" in x:
+            branchements.verifier_source(n, x, saas)
+    branchements.verifier_sorties(cfg.get("sorties", []), saas)
+    if not isinstance(cfg.get("pause", False), bool):
+        raise Refus("« pause » doit être true ou false")
+    if saas and cfg["reveil"] in ("webhook", "workflow_n8n") and not cfg.get("webhook", "").startswith("https://"):
+        raise Refus("« webhook » doit être une adresse https")
     return cfg
+
+
+def sorties_de(cfg):
+    """« reveil: webhook » est l'écriture courte d'une sortie webhook."""
+    return ([{"type": "webhook", "adresse": cfg["webhook"]}] if cfg["reveil"] in ("webhook", "workflow_n8n") and cfg.get("webhook") else []) + cfg.get("sorties", [])
 
 
 class Journal:
@@ -71,12 +90,14 @@ class Journal:
 
 
 class Veille(veille.Tache):
-    def __init__(s, cfg, dossier=None, essai=False):
-        s.essai, s.reveils, s.nouveau, s.au_reveil = essai, [], None, None
-        super().__init__(verifier(cfg), dossier, dict.fromkeys(("agent_llm", "workflow_n8n", "application", "webhook"), s._noter))
+    def __init__(s, cfg, dossier=None, essai=False, saas=False):
+        s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
+        s.releves, s.memoires, s.fonctions, s.appels, s.modifiee = {}, {}, {}, {}, False      # état des sources ; appels payants du jour
+        super().__init__(verifier(cfg, saas), dossier, dict.fromkeys(("agent_llm", "workflow_n8n", "application", "webhook"), s._noter))
         s.journal = Journal()
         if dossier:
             s._relire()
+            s._relire_donnees()
             s._garder_config()
 
     nom = property(lambda s: s.c["tache"])
@@ -87,9 +108,26 @@ class Veille(veille.Tache):
 
     def _garder_config(s):
         if s.dossier:
-            with open(s._f("config.json.tmp"), "w", encoding="utf8") as f:
+            with open(os.open(s._f("config.json.tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf8") as f:      # elle peut contenir des mots de passe
                 json.dump(s.c, f, ensure_ascii=False, indent=1)
             os.replace(s._f("config.json.tmp"), s._f("config.json"))
+
+    def garder_donnees(s):
+        """Les dernières données reçues et la mémoire des sources : une mise à jour du service ne remet pas la veille à zéro."""
+        if s.dossier and s.modifiee:
+            s.modifiee = False
+            with open(s._f("donnees.json.tmp"), "w", encoding="utf8") as f:
+                json.dump({"flux": {n: [[epoque(t), v] for t, v in L] for n, L in s.flux.items()}, "memoires": s.memoires, "appels": s.appels}, f, ensure_ascii=False)
+            os.replace(s._f("donnees.json.tmp"), s._f("donnees.json"))
+
+    def _relire_donnees(s):
+        if os.path.exists(s._f("donnees.json")):
+            with open(s._f("donnees.json"), encoding="utf8") as f:
+                d = json.load(f)
+            for n, L in d["flux"].items():
+                if n in s.flux:
+                    s.flux[n] = [(dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(tzinfo=None), v) for t, v in L]
+            s.memoires, s.appels = d["memoires"], d["appels"]
 
     def _ecrire(s, genre, l, **plus):
         if s.dossier:
@@ -105,6 +143,11 @@ class Veille(veille.Tache):
                 if not l.strip():
                     continue
                 d = json.loads(l)
+                if d["genre"] == "suite":                   # ce qu'est devenu un réveil
+                    for r in s.reveils[-10:]:
+                        if r["reveil"] == d["id"]:
+                            r.update(d["suite"])
+                    continue
                 if d["genre"] == "consigne":
                     s.consignes.append(d["consigne"])
                     continue
@@ -121,6 +164,23 @@ class Veille(veille.Tache):
         del s.reveils[:-REVEILS]
 
     # ----- données et décision -----
+    def _garde(s, x):
+        return max(super()._garde(x), {"variation": x.get("sur_minutes", 60) + x.get("fraicheur_minutes", 60), "inhabituel": 7 * 1440}.get(x.get("mesure"), 0))
+
+    def _metrique(s, x, f, l, t):
+        m = x.get("mesure", "valeur")
+        if m == "variation":                                # différence avec la valeur d'il y a « sur_minutes »
+            avant = [v for u, v in f if t - u >= dt.timedelta(minutes=x.get("sur_minutes", 60))]
+            return (1, np.clip((l[-1] - avant[-1] - x["normal"]) / (x["alerte"] - x["normal"]), 0, 1)) if avant else (0, 0)
+        if m == "inhabituel":                               # écart à ce que la veille a vu depuis 7 jours, insensible à quelques valeurs folles
+            v = np.array([v for _, v in f[:-1]])
+            if len(v) < 20:
+                return 0, 0
+            milieu = np.median(v)
+            ecart = max(1.4826 * np.median(np.abs(v - milieu)), 0.02 * abs(milieu), 1e-9)
+            return 1, np.clip((abs(l[-1] - milieu) / ecart - 3) / 5, 0, 1)
+        return super()._metrique(x, f, l, t)
+
     def _heure(s, t):
         return t.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(s.c.get("fuseau", "Europe/Paris"))).time()
 
@@ -142,20 +202,59 @@ class Veille(veille.Tache):
         for n, v in valeurs.items():
             s.recevoir(t, n, float(v) if s.c["entrees"][n]["type"] == "metrique" else v)
             del s.flux[n][:-GARDE[s.c["entrees"][n]["type"]]]
+        s.modifiee = True
         return s.battre(t)
 
     def battre(s, t=None):
         """Réévalue maintenant : une absence de nouvelles, une durée ou une heure peuvent suffire à changer l'avis."""
-        s.nouveau = None
-        l = s.evaluer(t or MAINTENANT())
+        s.nouveau, t = None, t or MAINTENANT()
+        if s.c.get("pause"):
+            X, M = s.lire(t)
+            l = dict(id=len(s.journal), t=t, X=X, M=M, etat="en pause", score=s._avis(X, M) if s.reseau else None)
+            s.journal.append(l)
+            return s._ligne(l), None
+        l = s.evaluer(t)
         if s.nouveau:
-            r = {**s.nouveau, "quand": l["t"].replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(s.c.get("fuseau", "Europe/Paris"))).isoformat(timespec="seconds"), "t": epoque(l["t"]), "score": l["score"] and round(l["score"], 3), "envoi": None}
+            r = {**s.nouveau, "quand": l["t"].replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(s.c.get("fuseau", "Europe/Paris"))).isoformat(timespec="seconds"), "t": epoque(l["t"]), "score": l["score"] and round(l["score"], 3), "pourquoi": s.pourquoi(l), "envoi": None}
             s.reveils.append(r)
             del s.reveils[:-REVEILS]
             s.journal.precieuses.add(l["id"])
             s._ecrire("reveil", l, dossier=r)
             return s._ligne(l), r
         return s._ligne(l), None
+
+    def pourquoi(s, l):
+        """Pour chaque indice qui compte : ce que serait le besoin de réveil sans lui."""
+        if not s.reseau or l["score"] is None:
+            return []
+        P = [(s._avis(np.where(np.arange(len(l["X"])) == i, 0, l["X"]), l["M"]), n) for i, n in enumerate(s.noms) if l["X"][i] * l["M"][i] > 0.05]
+        return [{"entree": n, "sans": round(p, 3)} for p, n in sorted(P, key=lambda x: -abs(l["score"] - x[0])) if abs(l["score"] - p) > 0.02][:4]
+
+    def rejouer(s, d):
+        """Que se serait-il passé avec d'autres réglages ? Compare les mêmes évaluations, avec le réseau d'aujourd'hui. Rien n'est modifié."""
+        if not s.reseau:
+            raise Refus("cette veille suit une règle : il n'y a pas de réglage à essayer")
+        L = [l for _, l in sorted(s.journal.lignes.items()) if l["score"] is not None]
+
+        def passer(c):
+            if not L:
+                return [], []
+            X, M = np.array([l["X"] for l in L]), np.array([l["M"] for l in L])
+            for i, x in enumerate(c["entrees"].values()):
+                if x["type"] == "manuel" and x["valeur"] != s.c["entrees"][s.noms[i]]["valeur"]:
+                    X[:, i] = x["valeur"]
+            A = np.tile([x.get("importance", 0) for x in c["entrees"].values()], (len(L), 1))
+            P = s.reseau._avant(s.reseau.p, s.reseau.entree(X, M, A, np.full(len(L), c["sensibilite"])))[1]
+            reveils, dernier = [], None
+            for l, p in zip(L, P):
+                if p > 0.5 and (dernier is None or l["t"] - dernier >= dt.timedelta(minutes=c.get("repos_minutes", 60))):
+                    dernier = l["t"]
+                    reveils.append(l["id"])
+            return reveils, P
+        (avant, _), (apres, P) = passer(s.c), passer(s._reglee(d))
+        juges = [(p > 0.5, s.retours[l["id"]][0]) for l, p in zip(L, P) if l["id"] in s.retours]
+        return {"evaluations": len(L), "depuis": epoque(L[0]["t"]) if L else None, "reveils_avant": len(avant), "reveils_apres": len(apres), "scores": [round(float(p), 2) for p in P[-HISTORIQUE:]],
+                "vrais": sum(v for _, v in juges), "vrais_gardes": int(sum(p and v for p, v in juges)), "inutiles": sum(not v for _, v in juges), "inutiles_evites": int(sum(not p and not v for p, v in juges))}
 
     def _noter(s, dossier):
         s.nouveau = dossier
@@ -193,23 +292,31 @@ class Veille(veille.Tache):
 
     def ajuster(s, d):
         """Réglages manuels : ce sont des entrées du réseau, ses poids ne bougent pas."""
-        inconnus = set(d) - {"sensibilite", "importances", "valeurs"}
+        s.remplacer(s._reglee(d))
+
+    def _reglee(s, d):
+        inconnus = set(d) - {"sensibilite", "importances", "valeurs", "repos_minutes", "pause"}
         if inconnus or not all(isinstance(d.get(k) or {}, dict) and set(d.get(k) or {}) <= set(s.noms) for k in ("importances", "valeurs")):
-            raise Refus("réglages acceptés : sensibilite, importances et valeurs, avec les entrées de cette veille")
+            raise Refus("réglages acceptés : sensibilite, repos_minutes, pause, importances et valeurs, avec les entrées de cette veille")
         c = copy.deepcopy(s.c)
-        if d.get("sensibilite") is not None:
-            c["sensibilite"] = d["sensibilite"]
+        for k in ("sensibilite", "repos_minutes", "pause"):
+            if d.get(k) is not None:
+                c[k] = d[k]
         for cle, k in (("importance", "importances"), ("valeur", "valeurs")):
             for n, x in (d.get(k) or {}).items():
                 c["entrees"][n][cle] = x
-        s.remplacer(c)
+        return verifier(c, s.saas)
 
     def remplacer(s, cfg):
         """Nouvelle configuration. L'apprentissage n'est gardé que si les entrées restent les mêmes."""
-        cfg = verifier(cfg)
+        cfg = verifier(cfg, s.saas)
         forme = lambda c: ([(n, x["type"], x.get("effet", "hausse")) for n, x in c["entrees"].items()], c["decision"], c.get("couches", "auto"))
         if forme(cfg) != forme(s.c):
             raise Refus("les entrées, leur effet ou le type de décision ont changé : supprimer cette veille, ou créer la nouvelle sous un autre nom")
+        for n, x in cfg["entrees"].items():
+            if x.get("source") != s.c["entrees"][n].get("source"):
+                s.releves.pop(n, None)
+                s.memoires.pop(n, None)
         s.c, s.sensibilite, s.verif = cfg, cfg.get("sensibilite", 0.5), cfg.get("verification") in (True, "oui")
         s.importances = [x.get("importance", 0) for x in cfg["entrees"].values()]
         s._garder_config()
@@ -239,14 +346,22 @@ class Veille(veille.Tache):
 
     def resume(s):
         l = s.journal.derniers(1)
-        return {"nom": s.nom, "besoin": s.c["besoin"], "decision": s.c["decision"], "essai": s.essai, "dernier": s._ligne(l[0]) if l else None, "reveils": len(s.reveils), "a_juger": sum(r["reveil"] not in s.retours for r in s.reveils)}
+        return {"nom": s.nom, "besoin": s.c["besoin"], "decision": s.c["decision"], "essai": s.essai, "dernier": s._ligne(l[0]) if l else None, "reveils": len(s.reveils), "a_juger": sum(r["reveil"] not in s.retours for r in s.reveils), "pause": s.c.get("pause", False),
+                "scores": [None if l["score"] is None else round(l["score"], 2) for l in s.journal.derniers(60)], "en_attente": [r for r in reversed(s.reveils) if r["reveil"] not in s.retours][:5],
+                "sources": sum("source" in x for x in s.c["entrees"].values()), "en_panne": [n for n, r in s.releves.items() if r.get("erreur")]}
+
+    def progres(s):
+        """Part de réveils utiles au début et maintenant, telle que tu l'as vécue : l'avis d'avant ta réponse, pas celui d'après."""
+        J = [v for i, (v, _) in sorted(s.retours.items()) if i in s.journal.lignes and s.journal[i]["etat"] == "réveil"]
+        return {"debut": sum(J[:8]) / 8, "recent": sum(J[-8:]) / 8} if len(J) >= 16 else None
 
     def detail(s, depuis=-1):
         oui, non = s._comptes()
         J = [(s.journal[i], v) for i, (v, _) in s.retours.items() if i in s.journal.lignes and s.journal[i]["score"] is not None]
         accord = sum((s._avis(l["X"], l["M"]) > 0.5) == v for l, v in J) / len(J) if s.reseau and J else None
-        return {**s.resume(), "config": s.c, "historique": [s._ligne(l) for l in s.journal.derniers(HISTORIQUE, depuis)], "derniers": {n: [{"t": epoque(t), "v": v if isinstance(v, float) else v[:300]} for t, v in f[-5:]] for n, f in s.flux.items() if f},
-                "liste": [{**r, "utile": s.retours.get(r["reveil"], (None,))[0]} for r in reversed(s.reveils)], "a_relire": s.a_relire_un_peu() if s.reseau else [], "consignes": s.consignes[-20:],
+        return {**s.resume(), "config": branchements.masquer(s.c), "progres": s.progres(), "historique": [s._ligne(l) for l in s.journal.derniers(HISTORIQUE, depuis)], "derniers": {n: [{"t": epoque(t), "v": v if isinstance(v, float) else v[:300]} for t, v in f[-5:]] for n, f in s.flux.items() if f},
+                "liste": [{**r, "utile": s.retours.get(r["reveil"], (None,))[0]} for r in reversed(s.reveils)], "a_relire": s.a_relire_un_peu() if s.reseau else [], "consignes": s.consignes[-20:], "pourquoi": s.pourquoi(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [],
+                "releves": {n: {k: r.get(k) for k in ("dernier", "erreur")} for n, r in s.releves.items()},
                 "apprentissage": {"oui": oui, "non": non, "minimum": A_PARTIR_DE, "accord": accord, "version": s.version, "versions": s.toutes_versions()} if s.reseau else None}
 
     def poids(s):
@@ -256,45 +371,28 @@ class Veille(veille.Tache):
         return {"version": s.version, "p": js(s.reseau.p), "p0": js(s.reseau.p0) if s.version else None, "signe": s.reseau.signe.tolist()}
 
 
-# ---------- webhook ----------
-def appeler(url, corps, public_seulement):
-    """POST sans suivre de redirection. En SaaS, l'adresse vient d'un client : https et adresses publiques seulement,
-    et la connexion va à l'adresse vérifiée, pour qu'un nom de domaine ne puisse pas viser le réseau interne."""
-    u = urlsplit(url)
-    if u.scheme not in (("https",) if public_seulement else ("https", "http")) or not u.hostname:
-        raise ValueError("adresse https attendue" if public_seulement else "adresse http ou https attendue")
-    port = u.port or (443 if u.scheme == "https" else 80)
-    ip = socket.getaddrinfo(u.hostname, port, type=socket.SOCK_STREAM)[0][4][0]
-    a = ipaddress.ip_address(ip.split("%")[0])
-    a = getattr(a, "ipv4_mapped", None) or a
-    if public_seulement and (not a.is_global or a.is_multicast):
-        raise ValueError("adresse interne refusée")
-    c = http.client.HTTPConnection(u.hostname, port, timeout=10)
-    c.sock = socket.create_connection((ip, port), 10)
-    if u.scheme == "https":
-        c.sock = ssl.create_default_context().wrap_socket(c.sock, server_hostname=u.hostname)
-        c.default_port = 443
-    try:
-        c.request("POST", (u.path or "/") + ("?" + u.query if u.query else ""), corps, {"Content-Type": "application/json", "User-Agent": "Awaike"})
-        code = c.getresponse().status
-    finally:
-        c.close()
-    if not 200 <= code < 300:
-        raise ValueError(f"réponse {code}")
-
-
 class Veilles:
     """Partie « veilles » d'un service : à mélanger avec Service, qui fournit verrou, compteurs et réveil des tableaux de bord."""
 
     def _init_veilles(s):
-        s.veilles, s.ferme, s.horloge, s.essai_en_cours = {}, False, None, False
+        s.veilles, s.ferme, s.horloge, s.essai_en_cours, s.client, s.adresse = {}, False, None, False, "-", os.environ.get("AWAIKE_ADRESSE", "").rstrip("/")
+        s.lectures, s.envois = ThreadPoolExecutor(4), ThreadPoolExecutor(4)
+        s.secret = secrets.token_bytes(32)
+        if s.dossier:
+            f = os.path.join(s.dossier, "secret")
+            if not os.path.exists(f):
+                os.makedirs(s.dossier, exist_ok=True)
+                with open(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as g:
+                    g.write(s.secret)
+            with open(f, "rb") as g:
+                s.secret = g.read()
         base = s.dossier and os.path.join(s.dossier, "veilles")
         for nom in sorted(os.listdir(base)) if base and os.path.isdir(base) else []:
             f = os.path.join(base, nom, "config.json")
             if os.path.exists(f):
                 try:
                     with open(f, encoding="utf8") as g:
-                        s.veilles[nom] = Veille(json.load(g), os.path.join(base, nom))
+                        s.veilles[nom] = Veille(json.load(g), os.path.join(base, nom), saas=s.mode == "saas")
                 except Exception as e:                      # une veille abîmée n'empêche pas les autres
                     print(f"veille « {nom} » non chargée : {e}", flush=True)
         if s.veilles:
@@ -306,21 +404,133 @@ class Veilles:
             s.horloge.start()
 
     def _battre(s):
+        garde = time.monotonic()
         while not s.ferme:
-            time.sleep(5)
+            time.sleep(2)
             with s.verrou:
+                garder = time.monotonic() - garde >= 15
+                garde = time.monotonic() if garder else garde
                 for v in list(s.veilles.values()):
-                    l = v.journal.derniers(1)
-                    if not v.essai and (not l or (MAINTENANT() - l[0]["t"]).total_seconds() >= 60):
-                        s._suite(v, v.battre()[1])
-                        s._bouge()
+                    if s.ferme or v.essai:
+                        continue
+                    try:
+                        s._battre_une(v)
+                        if garder:
+                            v.garder_donnees()
+                    except Exception as e:                  # une veille en difficulté n'arrête pas les autres
+                        print("veille", v.nom, ":", repr(e), file=sys.stderr)
+
+    def _battre_une(s, v):
+        for n, x in v.c["entrees"].items():
+            source = v.fonctions.get(n) or x.get("source")
+            r = v.releves.setdefault(n, {}) if source else None
+            if source and not v.c.get("pause") and not r.get("en_cours") and time.monotonic() >= r.get("prochain", 0):
+                r.update(en_cours=True, prochain=time.monotonic() + 60 * (source[1] if isinstance(source, tuple) else source.get("toutes_les_minutes", 5)))
+                s.lectures.submit(s._relever, v, n, source, x["type"])
+        l = v.journal.derniers(1)
+        if not l or (MAINTENANT() - l[0]["t"]).total_seconds() >= 60:
+            s._suite(v, v.battre()[1])
+            s._bouge()
+
+    def _relever(s, v, n, source, genre):
+        """Une source lue par Awaike. Les erreurs s'affichent dans le tableau de bord et n'arrêtent rien."""
+        memoire, L, erreur = copy.deepcopy(v.memoires.get(n, {})), [], None
+        try:
+            if isinstance(source, tuple):
+                x = source[0]()
+                L = [branchements.convertir(z, genre) for z in (x if isinstance(x, list) else [] if x is None else [x])]
+            else:
+                L = branchements.relever(source, memoire, genre, s.mode == "saas")
+        except Exception as e:
+            erreur = str(e)[:200] or type(e).__name__
+        with s.verrou:
+            r = v.releves.get(n)
+            if s.veilles.get(v.nom) is not v or r is None or (v.fonctions.get(n) or v.c["entrees"][n].get("source")) != source:
+                return                                      # supprimée ou modifiée entre-temps
+            r.update(en_cours=False, dernier=round(time.time()), erreur=erreur)
+            if erreur is None:
+                v.memoires[n], v.modifiee = memoire, True
+            for x in L:
+                try:
+                    s.compter("evenements")
+                    s._suite(v, v.donner({n: x})[1])
+                except Refus as e:
+                    r["erreur"] = str(e)
+            s._bouge()
+
+    # ----- adresses publiques : réception de données et avis, protégées par une signature -----
+    def signer(s, *quoi):
+        return hmac.new(s.secret, ":".join(map(str, quoi)).encode(), hashlib.sha256).hexdigest()[:40]
+
+    def adresse_entree(s, v):
+        return f"{s.adresse}/entrees/{s.client}.{v.nom}.{s.signer('entree', v.nom)}"
+
+    def vue(s, v, depuis=-1):
+        return {**v.detail(depuis), "entree": s.adresse_entree(v), "signature": s.signer("webhook", v.nom)}
+
+    def lien_avis(s, v, id):
+        return f"{s.adresse}/avis/{s.client}.{v.nom}.{id}.{s.signer('avis', v.nom, id)}" if s.adresse else None
+
+    def recevoir_entree(s, nom, brut, q):
+        """Une notification d'un autre service. ?entree=tickets&chemin=issue.title choisit quoi en garder."""
+        texte = brut.decode("utf8", "replace")
+        try:
+            d = json.loads(texte)
+        except ValueError:
+            d = texte
+        entree, chemin = (q.get(k, [""])[0] for k in ("entree", "chemin"))
+        with s.verrou:
+            v = s.veilles.get(nom)
+            if not v:
+                raise Refus("veille inconnue")
+            E = v.c["entrees"]
+            try:
+                if entree:
+                    if entree not in E:
+                        raise Refus(f"entrée inconnue « {entree} »")
+                    valeurs = {entree: branchements.convertir(branchements.extraire(d, chemin), E[entree]["type"])}
+                else:
+                    d = d.get("valeurs", d) if isinstance(d, dict) else {}
+                    valeurs = {n: branchements.convertir(x, E[n]["type"]) for n, x in d.items() if n in E}
+            except ValueError as e:
+                raise Refus(str(e))
+            if not valeurs:
+                raise Refus("aucune entrée reconnue : ajouter ?entree=NOM à l'adresse")
+            s.compter("evenements")
+            r = v.donner(valeurs)[1]
+            s._suite(v, r)
+            s._bouge()
+            return {"ok": True, "reveil": r and r["reveil"]}
+
+    def essayer_source(s, d):
+        x = {"type": d.get("type"), "source": d.get("source"), "fraicheur_minutes": 525600}
+        if x["type"] not in ("metrique", "mots", "texte"):
+            raise Refus("« type » doit être metrique, mots ou texte")
+        v = s.veilles.get(d["veille"]) if isinstance(d.get("veille"), str) else None
+        x = branchements.demasquer({"entrees": {"essai": x}}, v and v.c)["entrees"]["essai"]
+        branchements.verifier_source("essai", x, s.mode == "saas")
+        try:
+            return {"valeurs": branchements.relever(x["source"], {}, x["type"], s.mode == "saas", essai=True)}
+        except Exception as e:
+            raise Refus(str(e)[:200] or type(e).__name__)
+
+    def essayer_sortie(s, d):
+        v = s.veilles.get(d["veille"]) if isinstance(d.get("veille"), str) else None
+        d = {"sortie": branchements.demasquer({"entrees": {}, "sorties": [d.get("sortie")]}, v and v.c)["sorties"][0]}
+        branchements.verifier_sorties([d["sortie"]], s.mode == "saas")
+        if d["sortie"]["type"] == "claude":
+            raise Refus("cette sortie fait un appel payant : elle n'est pas essayée d'ici")
+        try:
+            branchements.envoyer(d["sortie"], {"tache": "essai", "besoin": "ceci est un essai, tout fonctionne.", "reveil": -1, "score": None, "indices": {}, "derniers": {}}, s.mode == "saas", b"essai")
+        except Exception as e:
+            raise Refus(str(e)[:200] or type(e).__name__)
+        return {"ok": True}
 
     def poser(s, cfg, au_reveil=None):
         """Crée la veille, ou met à jour celle du même nom. Le pré-entraînement (une à deux secondes) se fait hors du verrou."""
-        cfg = verifier(cfg)
+        ancienne = s.veilles.get(cfg.get("tache")) if isinstance(cfg, dict) and isinstance(cfg.get("tache"), str) else None
+        cfg = verifier(branchements.demasquer(cfg, ancienne and ancienne.c), s.mode == "saas")
         nom = cfg["tache"]
-        if cfg["reveil"] in ("webhook", "workflow_n8n") and s.mode == "saas" and not cfg.get("webhook", "").startswith("https://"):
-            raise Refus("« webhook » doit être une adresse https")
         with s.verrou:
             if nom in s.veilles:
                 s.veilles[nom].remplacer(cfg)
@@ -334,7 +544,7 @@ class Veilles:
         with s.verrou:
             if nom in s.veilles:
                 raise Refus("cette veille vient d'être créée")
-            v = s.veilles[nom] = Veille(cfg, s.dossier and os.path.join(s.dossier, "veilles", nom))
+            v = s.veilles[nom] = Veille(cfg, s.dossier and os.path.join(s.dossier, "veilles", nom), saas=s.mode == "saas")
             v.au_reveil = au_reveil
             s._lancer_horloge()
             s._bouge()
@@ -345,39 +555,54 @@ class Veilles:
         if not r or v.essai:
             return
         s.compter("reveils")
-        if v.au_reveil:
-            threading.Thread(target=s._prevenir, args=(v, r, lambda: v.au_reveil(r)), daemon=True).start()
-        elif v.c["reveil"] in ("webhook", "workflow_n8n") and v.c.get("webhook"):
-            corps = json.dumps({k: x for k, x in r.items() if k != "envoi"}, ensure_ascii=False).encode()
-            threading.Thread(target=s._prevenir, args=(v, r, lambda: appeler(v.c["webhook"], corps, s.mode == "saas"), (0, 3, 15)), daemon=True).start()
+        L = sorted(sorties_de(v.c), key=lambda x: x["type"] != "claude")       # Claude d'abord : sa réponse accompagne les autres messages
+        if v.au_reveil or L:
+            s.envois.submit(s._prevenir, v, r, L)
 
-    def _prevenir(s, v, r, f, essais=(0,)):
-        for attente in essais:
-            time.sleep(attente)
-            try:
-                f()
-                envoi = "transmis"
-                break
-            except Exception as e:
-                envoi = f"échec : {str(e)[:150] or type(e).__name__}"
+    def _prevenir(s, v, r, L):
+        envois, lien = [], s.lien_avis(v, r["reveil"])
+        for x in ([{"type": "code"}] if v.au_reveil else []) + L:
+            etat = None
+            for attente in (0,) if x["type"] in ("code", "claude") else (0, 3, 15):
+                time.sleep(attente)
+                try:
+                    if x["type"] == "code":
+                        v.au_reveil(r)
+                    elif x["type"] == "claude":
+                        jour = time.strftime("%Y-%m-%d", time.gmtime())
+                        with s.verrou:                      # compté et écrit avant l'appel : un redémarrage ne remet pas la limite à zéro
+                            if v.appels.get(jour, 0) >= x.get("max_par_jour", 20):
+                                raise ValueError("limite du jour atteinte, Claude n'a pas été appelé")
+                            v.appels, v.modifiee = {jour: v.appels.get(jour, 0) + 1}, True
+                            v.garder_donnees()
+                        r["reponse"] = branchements.demander_a_claude(x, r)
+                    else:
+                        branchements.envoyer(x, r, s.mode == "saas", s.signer("webhook", v.nom).encode(), lien)
+                    etat = "transmis"
+                    break
+                except Exception as e:
+                    etat = f"échec : {str(e)[:150] or type(e).__name__}"
+            envois.append({"type": x["type"], "etat": etat})
+        rates = [e for e in envois if e["etat"] != "transmis"]
         with s.verrou:
-            r["envoi"] = envoi
+            suite = {"envois": envois, "envoi": f"{rates[0]['type']}, {rates[0]['etat']}" if rates else "transmis", **({"reponse": r["reponse"]} if r.get("reponse") else {})}
+            r.update(suite)
             if v.dossier and s.veilles.get(v.nom) is v:
-                with open(v._f("envois.log"), "a", encoding="utf8") as g:
-                    g.write(f"{time.strftime('%F %T')} réveil {r['reveil']} : {envoi}\n")
+                with open(v._f("journal.jsonl"), "a", encoding="utf8") as g:
+                    g.write(json.dumps({"genre": "suite", "id": r["reveil"], "suite": suite}, ensure_ascii=False) + "\n")
             s._bouge()
 
     def _traiter_veilles(s, methode, chemin, d, q, entier):
         if (methode, chemin) == ("GET", "/veilles"):
             return 200, {"veilles": [v.resume() for v in s.veilles.values()]}
-        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)(?:/(donnees|reveils|retours|reglages|consignes|apprendre|version|reseau))?", chemin)
+        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)(?:/(donnees|reveils|retours|reglages|consignes|apprendre|version|reseau|rejouer))?", chemin)
         if not m:
             return 404, {"erreur": "adresse inconnue, voir docs/API.md"}
         v, quoi = s.veilles.get(m[1]), (methode, m[2])
         if not v:
             return 404, {"erreur": "veille inconnue"}
         if quoi == ("GET", None):
-            return 200, v.detail()
+            return 200, s.vue(v)
         if quoi == ("GET", "reseau"):
             return 200, v.poids()
         if quoi == ("GET", "reveils"):
@@ -402,6 +627,8 @@ class Veilles:
         if quoi == ("POST", "reglages"):
             v.ajuster(d)
             return 200, {"ok": True}
+        if quoi == ("POST", "rejouer"):
+            return 200, v.rejouer(d)
         if quoi == ("POST", "consignes"):
             v.conseiller(d)
             return 200, {"ok": True, "version": v.version}

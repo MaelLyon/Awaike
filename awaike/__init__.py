@@ -10,7 +10,7 @@ import asyncio, importlib, os, sys, threading, time
 
 _ICI = os.path.dirname(os.path.abspath(__file__))
 _BASE = _ICI if os.path.isdir(os.path.join(_ICI, "debat")) else os.path.dirname(_ICI)      # installé avec pip, ou lancé depuis le dépôt
-_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "texte", "simulation")
+_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "branchements", "texte", "simulation")
 
 
 def _charger():
@@ -101,6 +101,22 @@ class Veille:
 
     def regler(s, sensibilite=None, importances=None, valeurs=None):
         s._appel("reglages", {"sensibilite": sensibilite, "importances": importances, "valeurs": valeurs})
+
+    def brancher(s, entree, fonction, toutes_les_minutes=1):
+        """Ta fonction est appelée régulièrement ; elle rend une valeur, une liste de textes, ou None s'il n'y a rien de neuf."""
+        v = s.awaike.service.veilles[s.nom]
+        if v.c["entrees"].get(entree, {}).get("type") not in ("metrique", "mots", "texte"):
+            raise Refus(f"« {entree} » n'est pas une entrée qui reçoit des données")
+        with s.awaike.service.verrou:
+            v.fonctions[entree] = (fonction, toutes_les_minutes)
+            v.releves.pop(entree, None)
+
+    def rejouer(s, **reglages):
+        """Ce qui aurait changé avec d'autres réglages, ex. rejouer(sensibilite=0.3). Ne modifie rien."""
+        return s._appel("rejouer", reglages)
+
+    def pause(s, oui=True):
+        s._appel("reglages", {"pause": oui})
 
     def conseiller(s, quand, reveil, raison):
         """Consigne d'un LLM, ex. quand={"latence": [0.5, 1], "tickets": [0, 0.2]}, reveil=False"""
