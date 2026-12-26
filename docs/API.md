@@ -1,6 +1,43 @@
-# API du service de débat
+# API d'Awaike
 
 JSON en UTF-8, 256 Ko au maximum par requête. Si `VEILLE_JETON` est défini, ou en mode SaaS, ajouter `Authorization: Bearer <jeton ou clé>` à chaque requête.
+
+Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé), 403 (adresse ou origine refusée), 404 (inconnu), 413 (trop long), 429 (limite atteinte : réessayer plus tard), 500.
+
+## Veilles
+
+| Requête | Corps | Réponse |
+|---|---|---|
+| `POST /veilles` | une configuration, voir [VEILLES.md](VEILLES.md) | `201 {nom, creee}` ; `200` si la veille existait : elle est mise à jour |
+| `GET /veilles` | | `{veilles: [{nom, besoin, dernier, reveils, a_juger}]}` |
+| `GET /veilles/{nom}` | | tout : configuration, historique, réveils, apprentissage |
+| `DELETE /veilles/{nom}` | | `{ok}` |
+| `POST /veilles/{nom}/donnees` | `{valeurs: {latence: 840, tickets: "…"}}` | `{evaluation, reveil}` ; `reveil` vaut `null` s'il n'y a rien à faire |
+| `GET /veilles/{nom}/reveils?apres=N` | | `{reveils}` dont le numéro dépasse N, 50 derniers au plus |
+| `POST /veilles/{nom}/retours` | `{id, utile, auteur?}` | `{ok, appris}` ; `id` : numéro d'un réveil ou d'une évaluation. `auteur` : `responsable` (l'emporte) ou `llm` |
+| `POST /veilles/{nom}/reglages` | `{sensibilite?, importances?, valeurs?}` | `{ok}` |
+| `POST /veilles/{nom}/consignes` | `{quand, reveil, raison}` | `{ok, version}` |
+| `POST /veilles/{nom}/apprendre` | | `{appris, version}` |
+| `POST /veilles/{nom}/version` | `{version}` | `{version}` (0 = réseau de départ) |
+| `GET /veilles/{nom}/reseau` | | les poids |
+| `GET /flux-veilles?veille={nom}` | | flux continu (`text/event-stream`) pour le tableau de bord |
+| `POST /demonstration` | | `{ok}` : données fictives, rien n'est enregistré |
+
+```json
+{
+  "tache": "incident_technique",
+  "besoin": "Préviens-moi si un incident technique se prépare.",
+  "quand": "2026-12-27T00:16:50+01:00",
+  "reveil": 9,
+  "score": 0.99,
+  "indices": {"ping": 1.0, "latence": 1.0, "tickets": 1.0, "maintenance": 0.0},
+  "derniers": {"latence": [170, 180, 850], "tickets": ["Le site est très lent"]}
+}
+```
+
+`etat` d'une évaluation : `dort`, `réveil`, `déjà signalé`, `pas assez d'informations`, `rejeté à la vérification`.
+
+# Module débats
 
 | Requête | Corps | Réponse |
 |---|---|---|
@@ -9,7 +46,7 @@ JSON en UTF-8, 256 Ko au maximum par requête. Si `VEILLE_JETON` est défini, ou
 | `POST /parties/{partie}/evenements` | un événement | une décision |
 | `POST /parties/{partie}/retours` | `{id, voulait_parler}` | `{ok}` (réponse à un sondage) |
 | `DELETE /parties/{partie}` | | `{ok}` |
-| `GET /` | | le tableau de bord (page web) |
+| `GET /debat` | | son tableau de bord (page web) ; celui des veilles est sur `/` |
 | `GET /parties` | | `{parties: [{partie, finie, essai, joueurs, evenements, paroles, passes}]}` |
 | `GET /flux?partie=&connue=&depuis=` | | flux continu (`text/event-stream`) : l'état complet à chaque changement. Sans `partie`, suit la plus récente. `connue` et `depuis` évitent de renvoyer ce qui est déjà reçu. **Secrets compris** |
 | `POST /demo` | | `{ok}` : une partie entre faux joueurs, non enregistrée |
@@ -18,8 +55,6 @@ JSON en UTF-8, 256 Ko au maximum par requête. Si `VEILLE_JETON` est défini, ou
 | `GET /reseau` | | version, retours, poids, et pour chaque signal : phrase, sens, importance par défaut |
 | `POST /apprendre` | | `{appris, version, raison?, controle?}` ; `controle` : bonnes décisions sur des cas cachés, avant et après |
 | `POST /version` | `{version}` | `{version}` (0 = réseau de départ) |
-
-Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (jeton), 403 (adresse ou origine refusée), 404 (partie ou adresse inconnue), 413 (trop long), 429 (limite atteinte : réessayer plus tard), 500.
 
 Sans jeton, le service ne répond qu'aux adresses `localhost` et `127.0.0.1`. Avec ou sans jeton, il refuse les requêtes venant d'une autre page web.
 

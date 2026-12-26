@@ -38,3 +38,4 @@ svg text{fill:var(--ink);font:600 14px Overpass,"Segoe UI",system-ui,sans-serif}
 @media(max-width:860px){.deux{grid-template-columns:minmax(0,1fr)}#fil{height:360px}header .haut .cmd{margin-left:0}#onglets button{padding:10px 13px}}
 @media(max-width:480px){.lig{grid-template-columns:minmax(0,1fr) 70px 2.8em}.lig svg{display:none}#compte{gap:14px 24px}#compte div{max-width:140px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+h1 a{color:inherit;text-decoration:none}h1 a:hover{text-decoration:underline}.module{font-weight:600}

@@ -1,32 +1,10 @@
 # Awaike
 
-Awaike (« le Veilleur » dans le code et les documents) est une IA « en veille » : un petit réseau de neurones écoute en permanence, gratuitement, et ne réveille un LLM que lorsqu'il y en a besoin.
+Un petit réseau de neurones écoute tes sources en permanence, gratuitement, et ne réveille un LLM que lorsqu'il le faut.
 
-> **État : preuve de concept.** Les résultats viennent de données simulées. Rien n'a encore tourné avec un vrai LLM ni une vraie source.
+Appeler un LLM à chaque nouveauté coûte cher ; une règle fixe se trompe souvent. Awaike croise plusieurs indices (mesures, messages, heure, réglages), décide en moins d'une milliseconde, puis apprend de tes réponses « utile » ou « inutile ».
 
-## Que contient ce dépôt ?
-
-| Dossier | Rôle | Pour qui |
-|---|---|---|
-| [`debat/`](debat/) | **Donner la parole à des joueurs IA** (loup-garou…) : service HTTP et clients JavaScript / Python | Une application à brancher |
-| [`poc_taches/`](poc_taches/) | Le moteur général : tâches configurables, retours, taille du réseau, page de suivi | Surveillance (pannes, clients…) |
-| [`veilleur/`](veilleur/) | Le premier prototype et ses mesures | Archive |
-
-## Brancher une application de jeu
-
-1. **[docs/INTEGRATION.md](docs/INTEGRATION.md)** : le guide pas à pas, à donner à la personne ou à l'IA qui fait l'intégration.
-2. [docs/API.md](docs/API.md) : le contrat HTTP complet.
-3. [docs/FONCTIONNEMENT.md](docs/FONCTIONNEMENT.md) : comment la décision est prise, et ses limites.
-
-## Trois façons de l'utiliser
-
-| | Démarrer |
-|---|---|
-| **Local**, avec tableau de bord | `awaike local` |
-| **Code uniquement**, en Python | `from awaike import Awaike` |
-| **SaaS**, une clé par client | `awaike saas`, ou Docker avec HTTPS dans [`deploiement/`](deploiement/) |
-
-Détails et limites de chacune : **[docs/MODES.md](docs/MODES.md)**. Idées pour la suite : [docs/IDEES.md](docs/IDEES.md).
+> **État : preuve de concept.** Les résultats viennent de données simulées. Rien n'a encore tourné avec de vraies sources ni un vrai LLM.
 
 ## Essayer (Python 3.10 ou plus)
 
@@ -37,30 +15,58 @@ python3 -m venv .venv && .venv/bin/pip install .
 .venv/bin/awaike local
 ```
 
-Puis ouvrir http://127.0.0.1:8787 et cliquer sur « Lancer une démonstration ».
+Puis ouvrir http://127.0.0.1:8787 et cliquer sur « Démonstration » : trois semaines fictives en une minute.
 
-## Tableau de bord
+## Trois façons de l'utiliser
 
-Il se met à jour à chaque événement, sans recharger ni interroger le service en boucle.
+| | Démarrer |
+|---|---|
+| **Local**, avec tableau de bord | `awaike local` |
+| **Code uniquement**, en Python | `from awaike import Awaike` |
+| **SaaS**, une clé par client | `awaike saas`, ou Docker avec HTTPS dans [`deploiement/`](deploiement/) |
 
-- **En direct** : appels au LLM et appels évités, qui a la parole et depuis quand, envie de chacun, débat filtrable, retour en arrière.
-- **Joueurs** : temps de parole, passes, votes, délai de réponse, sensibilité réglable, qui vise qui.
-- **Réseau** : schéma, curseurs d'essai, effet de chaque signal, ce que l'entraînement a changé.
-- **Apprentissage** : réveils inutiles au fil du temps, note de chaque version sur des cas cachés.
-- **Service** : temps de calcul, consommation du mois, parties, téléchargement.
+```python
+from awaike import Awaike
 
-Des alertes signalent un joueur qui monopolise la parole, un LLM qui ne répond plus, trop de réveils inutiles ou un réseau anormal.
+awaike = Awaike("donnees_awaike")
+veille = awaike.veille("exemples/incident.yaml", au_reveil=appeler_mon_agent)
+veille.donner(latence=840, tickets="Le site est très lent")
+```
+
+## Documentation
+
+- **[docs/VEILLES.md](docs/VEILLES.md)** : décrire un besoin, brancher des sources, recevoir les réveils, apprendre.
+- [docs/MODES.md](docs/MODES.md) : les trois modes et leurs limites.
+- [docs/API.md](docs/API.md) : le contrat HTTP.
+- [docs/IDEES.md](docs/IDEES.md) : idées pour la suite.
+
+## Module débats
+
+Quand plusieurs agents IA écoutent la même conversation, ce module choisit lequel prend la parole. Il a son propre tableau de bord, à l'adresse `/debat`. Voir [docs/INTEGRATION.md](docs/INTEGRATION.md) et [docs/FONCTIONNEMENT.md](docs/FONCTIONNEMENT.md), écrits à partir d'un premier usage dans un jeu.
+
+## Que contient ce dépôt ?
+
+| Dossier | Rôle |
+|---|---|
+| [`awaike/`](awaike/) | les veilles, leur tableau de bord, la bibliothèque et la commande `awaike` |
+| [`poc_taches/`](poc_taches/) | le réseau, les règles et la lecture des indices |
+| [`debat/`](debat/) | le service HTTP, les comptes clients et le module débats |
+| [`exemples/`](exemples/) | des veilles prêtes à copier |
+| [`veilleur/`](veilleur/) | le premier prototype, archivé |
 
 ## Tests
 
 ```bash
-.venv/bin/python debat/test_debat.py
+.venv/bin/python debat/test_veilles.py
 ```
 ```bash
 .venv/bin/python debat/test_modes.py
 ```
 ```bash
+.venv/bin/python debat/test_debat.py
+```
+```bash
 node poc_taches/test_front.js
 ```
 
-`poc_taches/test_veille.py` lit de vrais textes : il lui faut en plus `sentence-transformers`, et télécharge des modèles au premier lancement.
+`poc_taches/test_veille.py` se lance depuis son dossier et lit de vrais textes : il lui faut `sentence-transformers`, et il télécharge des modèles au premier lancement.

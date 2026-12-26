@@ -1,0 +1,14 @@
+# Une veille : un besoin, des sources, une façon de réveiller. Détail des champs dans docs/VEILLES.md.
+tache: incident_technique
+besoin: "Préviens-moi si un incident technique se prépare."
+entrees:
+  ping:        {type: metrique, normal: 1, alerte: 0, importance: 0.9, fraicheur_minutes: 30}
+  latence:     {type: metrique, normal: 100, alerte: 800, importance: 0.7, fraicheur_minutes: 30}
+  tickets:     {type: mots, mots: [lent, impossible, ne répond, erreur, panne], importance: 0.7, memoire_minutes: 120}
+  nuit:        {type: heure, plage: "20:00-07:00", importance: 0.2}
+  maintenance: {type: manuel, valeur: 0, effet: baisse, importance: 0.9}
+minimum_informations: 2
+decision: reseau
+sensibilite: 0.5
+reveil: application
+repos_minutes: 60

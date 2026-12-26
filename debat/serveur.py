@@ -7,14 +7,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, ICI)
-import moteur, partie_simulee
+RACINE = os.path.dirname(ICI)
+ACCUEIL = next(d for d in (os.path.join(RACINE, "awaike"), RACINE) if os.path.exists(os.path.join(d, "veilles.py")))      # dépôt, ou paquet installé
+sys.path[:0] = [ICI, ACCUEIL]
+import moteur, partie_simulee, veilles
 from moteur import Refus
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
 TAILLE_MAX, FINIES_MAX, FLUX_MAX, OUBLI_PARTIE = 256 * 1024, 20, 20, 6 * 3600
 PAGES = {  # le tableau de bord ; ces fichiers ne contiennent aucune donnée de partie
-    "/": ("tableau/index.html", "text/html"), "/tableau.js": ("tableau/tableau.js", "text/javascript"), "/tableau.css": ("tableau/tableau.css", "text/css"),
+    "/": (ACCUEIL + "/tableau/index.html", "text/html"), "/awaike.js": (ACCUEIL + "/tableau/awaike.js", "text/javascript"), "/awaike.css": (ACCUEIL + "/tableau/awaike.css", "text/css"),
+    "/debat": ("tableau/index.html", "text/html"), "/tableau.js": ("tableau/tableau.js", "text/javascript"), "/tableau.css": ("tableau/tableau.css", "text/css"),
     "/moteur.js": ("../poc_taches/front/moteur.js", "text/javascript")}
 
 
@@ -22,8 +25,8 @@ class Trop(Refus):
     """Limite atteinte (429)."""
 
 
-class Service:
-    """Les parties, le réseau et les compteurs d'UNE application cliente. Utilisable sans HTTP : voir le paquet « awaike »."""
+class Service(veilles.Veilles):
+    """Les veilles, les parties du module débat et les compteurs d'UNE application cliente. Utilisable sans HTTP : voir le paquet « awaike »."""
 
     def __init__(s, dossier=None, mode="local", nom=None, limites=None):
         s.cerveau, s.parties, s.finies, s.verrou = moteur.Cerveau(dossier), {}, {}, threading.Lock()
@@ -34,13 +37,14 @@ class Service:
         if dossier and os.path.exists(os.path.join(dossier, "usage.json")):
             with open(os.path.join(dossier, "usage.json"), encoding="utf8") as f:
                 s.usage = json.load(f)
+        s._init_veilles()
 
     # ----- compteurs -----
     def compter(s, quoi):
         m = s.usage.setdefault(time.strftime("%Y-%m", time.gmtime()), {"evenements": 0, "paroles": 0, "parties": 0, "entrainements": 0})
         if quoi == "evenements" and s.limites["evenements_mois"] and m["evenements"] >= s.limites["evenements_mois"]:
             raise Trop("limite mensuelle d'événements atteinte")
-        m[quoi] += 1
+        m[quoi] = m.get(quoi, 0) + 1
         s.usage_ecrit = False
 
     def sauver(s):
@@ -56,7 +60,7 @@ class Service:
     def sante(s):
         d = sorted(s.durees)
         oui = sum(r["Y"] for r in s.cerveau.retours)
-        return {"ok": True, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "oui": oui, "parties": len(s.parties), "mode": s.mode, "nom": s.nom, "depuis": round(time.time() - s.debut), "maintenant": round(time.time(), 2),
+        return {"ok": True, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "oui": oui, "parties": len(s.parties), "veilles": len(s.veilles), "mode": s.mode, "nom": s.nom, "depuis": round(time.time() - s.debut), "maintenant": round(time.time(), 2),
                 "calcul_ms": {"moyen": round(sum(d) / len(d), 2), "p95": round(d[int(len(d) * 0.95)], 2)} if d else None, "usage": s.usage, "limites": s.limites, "conserve": bool(s.dossier)}
 
     # ----- parties -----
@@ -99,6 +103,21 @@ class Service:
         id = partie or next((p["partie"] for p in L if not p["finie"]), L[0]["partie"] if L else None)
         return id, {"service": s.sante(), "parties": L, "suivi": s._suivi(id, depuis(id)) if id else None}
 
+    def instant_veilles(s, nom, vu):
+        """Même chose pour les veilles. vu : {veille: dernier numéro déjà envoyé}"""
+        v = s.veilles.get(nom) or next(iter(s.veilles.values()), None)
+        r = {"service": s.sante(), "demo": s.essai_en_cours, "veilles": [x.resume() for x in s.veilles.values()], "veille": None}
+        if v:
+            r["complet"], depuis = v not in vu, vu.get(v, -1)
+            vu.clear()
+            vu[v] = len(v.journal) - 1
+            r["veille"] = v.detail(depuis)
+        return r
+
+    def fermer(s):
+        s.ferme = True
+        s.sauver()
+
     def lancer_demo(s):
         with s.verrou:
             if any(p.essai for p in s.parties.values()):
@@ -110,6 +129,12 @@ class Service:
         if (methode, chemin) == ("GET", "/sante"):
             with s.verrou:
                 return 200, s.sante()
+        if (methode, chemin) == ("POST", "/veilles"):
+            v, neuve = s.poser(d)
+            return (201 if neuve else 200), {"nom": v.nom, "creee": neuve}
+        if (methode, chemin) == ("POST", "/demonstration"):
+            s.demonstration()
+            return 200, {"ok": True}
         if (methode, chemin) == ("POST", "/demo"):
             s.lancer_demo()
             return 200, {"ok": True}
@@ -120,6 +145,8 @@ class Service:
             return r
 
     def _traiter(s, methode, chemin, d, q):
+        if chemin.startswith("/veilles"):
+            return s._traiter_veilles(methode, chemin, d, q, entier)
         if (methode, chemin) == ("POST", "/parties"):
             return 201, {"partie": s._creer(d).id}
         if (methode, chemin) == ("GET", "/parties"):
@@ -190,6 +217,9 @@ class UnSeul:
     def sauver(s):
         s.service.sauver()
 
+    def charger(s):
+        pass
+
 
 def gestionnaire(acces):
     class G(BaseHTTPRequestHandler):
@@ -224,7 +254,21 @@ def gestionnaire(acces):
 
         def _flux(s, service, q):
             """Tableau de bord en direct : une ligne « data: » à chaque changement, un signe de vie toutes les 15 s."""
-            partie, vu, id, n = q.get("partie", [""])[0], None, None, entier(q, "depuis")
+            partie, id, n = q.get("partie", [""])[0], q.get("connue", [""])[0] or None, entier(q, "depuis")     # connue : partie déjà affichée jusqu'à « depuis »
+
+            def etat():
+                nonlocal id, n
+                id2, e = service.instant(partie, lambda x: n if x == id else 0)
+                if id2 != id:
+                    id, n = id2, 0
+                if e["suivi"] and e["suivi"]["historique"]:
+                    n = e["suivi"]["historique"][-1]["n"]
+                return e
+
+            s._pousser(service, etat)
+
+        def _pousser(s, service, produire):
+            vu = None
             with service.verrou:
                 if service.flux_ouverts >= FLUX_MAX:
                     raise Trop("trop de tableaux de bord ouverts")
@@ -235,7 +279,6 @@ def gestionnaire(acces):
                 for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"), ("Connection", "close")):
                     s.send_header(k, v)
                 s.end_headers()
-                id = q.get("connue", [""])[0] or None                  # partie déjà affichée jusqu'à « depuis »
                 while acces.valable(s._porteur(), service):          # une clé révoquée ferme aussi les pages ouvertes
                     with service.change:
                         if service.numero == vu:
@@ -243,11 +286,7 @@ def gestionnaire(acces):
                         nouveau = service.numero != vu
                         if nouveau:
                             vu = service.numero
-                            id2, etat = service.instant(partie, lambda x: n if x == id else 0)
-                            if id2 != id:
-                                id, n = id2, 0
-                            if etat["suivi"] and etat["suivi"]["historique"]:
-                                n = etat["suivi"]["historique"][-1]["n"]
+                            etat = produire()
                     s.wfile.write(b"data: " + json.dumps(etat, ensure_ascii=False).encode() + b"\n\n" if nouveau else b": vivant\n\n")
                     s.wfile.flush()
                     time.sleep(0.05)                                   # regroupe les rafales
@@ -280,6 +319,9 @@ def gestionnaire(acces):
                     return s._repondre(401, {"erreur": "clé absente ou incorrecte"})
                 if (s.command, u.path) == ("GET", "/flux"):
                     return s._flux(service, parse_qs(u.query))
+                if (s.command, u.path) == ("GET", "/flux-veilles"):
+                    nom, vu = parse_qs(u.query).get("veille", [""])[0], {}
+                    return s._pousser(service, lambda: service.instant_veilles(nom, vu))
                 d = json.loads(brut) if brut else {}
                 if not isinstance(d, dict):
                     raise Refus("un objet JSON est attendu")
@@ -327,7 +369,7 @@ def principal(args=None, dossier=os.path.join(ICI, "donnees")):
     a.add_argument("--hote", default="127.0.0.1")
     a.add_argument("--port", type=int, default=8787)
     a.add_argument("--dossier", default=dossier)
-    a.add_argument("--demo", action="store_true", help="de faux joueurs jouent en boucle ; rien n'est enregistré")
+    a.add_argument("--demo", action="store_true", help="lance la démonstration ; rien n'est enregistré")
     a.add_argument("--saas", action="store_true", help="plusieurs clients, une clé chacun")
     a = a.parse_args(args)
     print("Préparation du réseau…", flush=True)
@@ -340,7 +382,9 @@ def principal(args=None, dossier=os.path.join(ICI, "donnees")):
     else:
         srv = lancer(a.hote, a.port, None if a.demo else a.dossier, os.environ.get("VEILLE_JETON"))
         if a.demo:
+            srv.service.demonstration()
             threading.Thread(target=partie_simulee.demo, args=(srv.service,), daemon=True).start()
+    threading.Thread(target=srv.acces.charger, daemon=True).start()
     print(f"Prêt. Tableau de bord : http://{a.hote}:{a.port}/", flush=True)
 
     def arret(*_):

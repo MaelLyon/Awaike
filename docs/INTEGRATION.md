@@ -1,4 +1,4 @@
-# Intégrer le Veilleur dans une application de jeu
+# Module débats : intégration dans une application de jeu
 
 Ce guide s'adresse à la personne ou à l'IA qui modifie **l'application de loup-garou**. Rien n'est à changer dans ce dépôt.
 
@@ -29,7 +29,7 @@ python3 -m venv .venv && .venv/bin/pip install -r debat/requirements.txt
 
 Vérifier avec http://127.0.0.1:8787/sante. Python 3.10 ou plus, environ 50 Mo de mémoire, pas de carte graphique, aucun appel vers l'extérieur.
 
-**Tableau de bord :** ouvrir http://127.0.0.1:8787 pendant qu'une partie tourne. Rien à coder : il se nourrit des événements envoyés. Il montre les secrets de la partie, il est donc réservé à la personne qui règle le jeu.
+**Tableau de bord :** ouvrir http://127.0.0.1:8787/debat pendant qu'une partie tourne. Rien à coder : il se nourrit des événements envoyés. Il montre les secrets de la partie, il est donc réservé à la personne qui règle le jeu.
 
 Si l'application tourne sur une autre machine : définir `VEILLE_JETON`, ajouter `--hote 0.0.0.0`, et placer le service derrière du HTTPS. Le service doit être appelé par le **serveur** de l'application, jamais par le navigateur : ses réponses contiennent des informations secrètes.
 

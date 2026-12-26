@@ -1,4 +1,4 @@
-# Comment la parole est donnée
+# Module débats : comment la parole est donnée
 
 ```mermaid
 flowchart LR

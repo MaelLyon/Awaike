@@ -1,16 +1,16 @@
-"""Awaike dans le code, sans service ni réseau :
+"""Awaike dans le code, sans service à héberger :
 
     from awaike import Awaike
-    veille = Awaike("donnees_awaike")                       # dossier facultatif : conserve ce qui est appris
-    partie = veille.creer_partie([{"nom": "Léa"}, {"nom": "Marc", "sensibilite": 0.3}])
-    partie.debattre(faire_parler, duree=300)                # faire_parler(decision) -> {"texte": ..., "vise": ...} ou None
+    awaike = Awaike("donnees_awaike")                       # dossier facultatif : conserve ce qui est appris
+    v = awaike.veille("incident.yaml", au_reveil=appeler_mon_llm)
+    v.donner(latence=840, tickets="Le site est très lent")
 
 Voir docs/MODES.md."""
 import asyncio, importlib, os, sys, threading, time
 
 _ICI = os.path.dirname(os.path.abspath(__file__))
 _BASE = _ICI if os.path.isdir(os.path.join(_ICI, "debat")) else os.path.dirname(_ICI)      # installé avec pip, ou lancé depuis le dépôt
-_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "texte")
+_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "texte", "simulation")
 
 
 def _charger():
@@ -29,7 +29,7 @@ def _charger():
 
 _M = _charger()
 Refus = _M["moteur"].Refus
-__all__ = ["Awaike", "Partie", "Refus"]
+__all__ = ["Awaike", "Veille", "Partie", "Refus"]
 
 
 class Awaike:
@@ -42,6 +42,16 @@ class Awaike:
             raise Refus(r["erreur"])
         return r
 
+    def veille(s, config, au_reveil=None):
+        """config : un dictionnaire, ou le chemin d'un fichier YAML ou JSON (docs/VEILLES.md).
+        Crée la veille, ou retrouve celle du même nom avec ce qu'elle a appris. au_reveil(reveil) est appelée dans un fil à part."""
+        if not isinstance(config, dict):
+            import yaml
+            with open(config, encoding="utf8") as f:
+                config = yaml.safe_load(f)
+        return Veille(s, s.service.poser(config, au_reveil)[0].nom)
+
+    # ----- module débat : plusieurs agents, un seul prend la parole -----
     def creer_partie(s, joueurs, reglages=None):
         return Partie(s, s.service.creer({"joueurs": joueurs, "reglages": reglages}).id)
 
@@ -64,11 +74,43 @@ class Awaike:
         return "http://%s:%d/" % s._serveur.server_address[:2]
 
     def fermer(s):
-        s.service.sauver()
+        s.service.fermer()
         if s._serveur:
             s._serveur.shutdown()
             s._serveur.server_close()
             s._serveur = None
+
+
+class Veille:
+    def __init__(s, awaike, nom):
+        s.awaike, s.nom = awaike, nom
+
+    def _appel(s, quoi, corps):
+        return s.awaike._appel("POST", f"/veilles/{s.nom}/{quoi}", corps)
+
+    def donner(s, valeurs=None, **plus):
+        """donner(latence=840) -> le réveil décidé, ou None"""
+        return s._appel("donnees", {"valeurs": {**(valeurs or {}), **plus}})["reveil"]
+
+    def etat(s):
+        return s.awaike._appel("GET", f"/veilles/{s.nom}")
+
+    def retour(s, id, utile):
+        """Le réveil était-il utile ? Accepte aussi le numéro d'une évaluation restée sans réveil."""
+        return s._appel("retours", {"id": id, "utile": utile})["appris"]
+
+    def regler(s, sensibilite=None, importances=None, valeurs=None):
+        s._appel("reglages", {"sensibilite": sensibilite, "importances": importances, "valeurs": valeurs})
+
+    def conseiller(s, quand, reveil, raison):
+        """Consigne d'un LLM, ex. quand={"latence": [0.5, 1], "tickets": [0, 0.2]}, reveil=False"""
+        s._appel("consignes", {"quand": quand, "reveil": reveil, "raison": raison})
+
+    def apprendre(s):
+        return s._appel("apprendre", {})
+
+    def supprimer(s):
+        s.awaike._appel("DELETE", f"/veilles/{s.nom}")
 
 
 class Partie:

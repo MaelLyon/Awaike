@@ -34,7 +34,7 @@ class Comptes:
                 s.clients = json.load(f)
             s.lu = (i.st_mtime_ns, i.st_size, i.st_ino)
             for id in [k for k in s.services if k not in s.clients or not s.clients[k]["actif"]]:
-                s.services.pop(id).sauver()
+                s.services.pop(id).fermer()
 
     def _ecrire(s):
         with open(os.open(s.fichier + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf8") as f:
@@ -78,9 +78,21 @@ class Comptes:
             if reste < 1:
                 raise serveur.Trop("trop de demandes par seconde")
             s.seaux[m[1]] = (reste - 1, t)
-            if m[1] not in s.services:
-                s.services[m[1]] = serveur.Service(os.path.join(s.dossier, "clients", m[1]), "saas", c["nom"], c["limites"])
-            return s.services[m[1]]
+            return s._service(m[1])
+
+    def _service(s, id):
+        if id not in s.services:
+            c = s.clients[id]
+            s.services[id] = serveur.Service(os.path.join(s.dossier, "clients", id), "saas", c["nom"], c["limites"])
+        return s.services[id]
+
+    def charger(s):
+        """Au démarrage : les veilles de chaque client reprennent sans attendre sa première demande."""
+        for c in s.lister():
+            if os.path.isdir(os.path.join(s.dossier, "clients", c["id"], "veilles")):
+                with s.verrou:
+                    if s.clients.get(c["id"], {}).get("actif"):
+                        s._service(c["id"])
 
     def valable(s, cle, service):
         with s.verrou:

@@ -1,9 +1,13 @@
 """Moteur de veille : une configuration par tâche, un petit réseau par tâche.
 flux -> entrées (0 = normal, 1 = alerte) -> réseau ou règle -> vérification (option) -> agent LLM ou workflow n8n."""
-import os, copy, json, operator, datetime as dt, urllib.request, numpy as np, yaml
+import os, copy, json, operator, re, unicodedata, datetime as dt, urllib.request, numpy as np, yaml
 import texte
 OPS={"==":operator.eq,"!=":operator.ne,"<":operator.lt,"<=":operator.le,">":operator.gt,">=":operator.ge}
 
+def simple(t): return "".join(c for c in unicodedata.normalize("NFD",t.lower().replace("’","'")) if unicodedata.category(c)!="Mn")
+def contient(t,mots):
+    """un des mots ou expressions est présent ; « lent » trouve aussi « lente » et « lenteur » """
+    t=simple(t); return any(re.search(r"(?<!\w)"+re.escape(simple(m)),t) for m in mots)
 # ---------- configuration ----------
 def charger(chemin):
     c=yaml.safe_load(open(chemin,encoding="utf8")); valider(c); return c
@@ -13,7 +17,7 @@ def valider(c):
     for k in("tache","besoin"):
         if not c.get(k): e.append(f"« {k} » manque")
     if not E: e.append("aucune entrée")
-    connus={"tache","besoin","entrees","minimum_informations","decision","sensibilite","couches","regle","verification","reveil","repos_minutes"}
+    connus={"tache","besoin","entrees","minimum_informations","decision","sensibilite","couches","regle","verification","reveil","repos_minutes","webhook","fuseau"}
     e+=[f"clé inconnue « {k} »" for k in c if k not in connus]
     for n,x in E.items():
         t=x.get("type")
@@ -22,12 +26,15 @@ def valider(c):
         elif t=="texte":
             q=x.get("cherche"); q=[q] if isinstance(q,str) else q
             if not q or not all(isinstance(z,str) and z for z in q): e.append(f"{n} : « cherche » doit être une phrase ou une liste de phrases")
+        elif t=="mots":
+            q=x.get("mots")
+            if not(isinstance(q,list) and 0<len(q)<=50 and all(isinstance(z,str) and 0<len(z.strip())<=100 for z in q)): e.append(f"{n} : « mots » doit être une liste de 1 à 50 mots ou expressions")
         elif t=="heure":
             try: [dt.time.fromisoformat(h) for h in x["plage"].split("-")][1]
             except Exception: e.append(f"{n} : « plage » doit ressembler à \"20:00-07:00\"")
         elif t=="manuel":
             if not(nombre(x.get("valeur")) and 0<=x["valeur"]<=1): e.append(f"{n} : « valeur » doit être entre 0 et 1")
-        else: e.append(f"{n} : type « {t} » inconnu (metrique, texte, heure ou manuel)")
+        else: e.append(f"{n} : type « {t} » inconnu (metrique, mots, texte, heure ou manuel)")
         if x.get("effet","hausse") not in("hausse","baisse"): e.append(f"{n} : « effet » doit être hausse ou baisse")
         if c.get("decision")=="reseau" and not(nombre(x.get("importance")) and 0<x["importance"]<=1): e.append(f"{n} : « importance » doit être entre 0 et 1")
     if c.get("decision")=="reseau":
@@ -43,10 +50,11 @@ def valider(c):
                 if E.get(x.get("entree"),{}).get("type")!="metrique": e.append(f"règle : « {x.get('entree')} » n'est pas une métrique déclarée")
                 if x.get("si") not in OPS or not nombre(x.get("valeur")): e.append("règle : « si » ou « valeur » incorrect")
     else: e.append("« decision » doit être reseau ou regle")
-    if c.get("reveil") not in("agent_llm","workflow_n8n"): e.append("« reveil » doit être agent_llm ou workflow_n8n")
+    if c.get("reveil") not in("agent_llm","workflow_n8n","application","webhook"): e.append("« reveil » doit être application, webhook, agent_llm ou workflow_n8n")
+    if (c.get("reveil")=="webhook" or "webhook" in c) and not(isinstance(c.get("webhook"),str) and re.fullmatch(r"https?://[^\s]{1,2000}",c["webhook"])): e.append("« webhook » doit être une adresse http(s)")
     if c.get("verification") not in(True,False,"oui","non",None): e.append("« verification » doit être oui ou non")
     m=c.get("minimum_informations",1)
-    if not isinstance(m,int) or not 0<=m<=sum(x.get("type") in("metrique","texte") for x in E.values()): e.append("« minimum_informations » dépasse le nombre de métriques et de textes")
+    if not isinstance(m,int) or not 0<=m<=sum(x.get("type") in("metrique","texte","mots") for x in E.values()): e.append("« minimum_informations » dépasse le nombre de métriques et de textes")
     if e: raise ValueError(f"Configuration « {c.get('tache')} » refusée :\n  - "+"\n  - ".join(e))
 
 # ---------- réseau d'une tâche ----------
@@ -182,7 +190,7 @@ def workflow_n8n(dossier):
 class Tache:
     def __init__(s,cfg,dossier=None,actions=None):
         valider(cfg); s.c=cfg; s.noms=list(cfg["entrees"]); s.flux={n:[] for n in s.noms}; s.dernier=None; s.journal=[]; s.retours={}; s.consignes=[]
-        s.importances=[x.get("importance",0) for x in cfg["entrees"].values()]; s.sensibilite=cfg.get("sensibilite",.5); s.recues=np.array([x["type"] in("metrique","texte") for x in cfg["entrees"].values()])
+        s.importances=[x.get("importance",0) for x in cfg["entrees"].values()]; s.sensibilite=cfg.get("sensibilite",.5); s.recues=np.array([x["type"] in("metrique","texte","mots") for x in cfg["entrees"].values()])
         s.verif=cfg.get("verification") in(True,"oui"); s.actions=actions or dict(agent_llm=agent_llm,workflow_n8n=workflow_n8n)
         s.dossier=dossier; s.reseau=Reseau(cfg) if cfg["decision"]=="reseau" else None; s.version=0
         if dossier:
@@ -193,17 +201,19 @@ class Tache:
     def _garde(s,x):
         n=next(k for k,v in s.c["entrees"].items() if v is x); r=(s.c.get("regle") or {"":[]}); r=next(iter(r.values()))
         return max([x.get("memoire_minutes",x.get("fraicheur_minutes",60))]+[2*c.get("pendant_minutes",0)+60 for c in r if c["entree"]==n])
+    def _heure(s,t): return t.time()
     def lire(s,t,fin=False):
         """-> valeur de chaque entrée entre 0 et 1, et présence (1 = information reçue, 0 = on ne sait pas)"""
         X=np.zeros(len(s.noms)); M=np.zeros(len(s.noms))
         for i,(n,x) in enumerate(s.c["entrees"].items()):
             if x["type"]=="heure":
-                a,b=(dt.time.fromisoformat(h) for h in x["plage"].split("-")); h=t.time(); M[i]=1; X[i]=(a<=h<b) if a<b else (h>=a or h<b); continue
+                a,b=(dt.time.fromisoformat(h) for h in x["plage"].split("-")); h=s._heure(t); M[i]=1; X[i]=(a<=h<b) if a<b else (h>=a or h<b); continue
             if x["type"]=="manuel": M[i]=1; X[i]=x["valeur"]; continue
             g=dt.timedelta(minutes=s._garde(x)); f=s.flux[n]
             while f and t-f[0][0]>g: f.pop(0)
-            d=dt.timedelta(minutes=x.get("memoire_minutes",60) if x["type"]=="texte" else x.get("fraicheur_minutes",60)); l=[v for u,v in f if t-u<=d]
-            if x["type"]=="texte": M[i]=1; q=x["cherche"]; X[i]=max([(texte.fin if fin else texte.rapide)(v,z) for v in l for z in([q] if isinstance(q,str) else q)],default=0)   # aucun message = rien à signaler
+            d=dt.timedelta(minutes=x.get("memoire_minutes",60) if x["type"] in("texte","mots") else x.get("fraicheur_minutes",60)); l=[v for u,v in f if t-u<=d]
+            if x["type"]=="mots": M[i]=1; X[i]=any(contient(v,x["mots"]) for v in l)
+            elif x["type"]=="texte": M[i]=1; q=x["cherche"]; X[i]=max([(texte.fin if fin else texte.rapide)(v,z) for v in l for z in([q] if isinstance(q,str) else q)],default=0)   # aucun message = rien à signaler
             elif l: M[i]=1; X[i]=np.clip((l[-1]-x["normal"])/(x["alerte"]-x["normal"]),0,1)
         return X,M
     def _regle(s,t):

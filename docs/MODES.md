@@ -23,44 +23,40 @@ python3 -m venv .venv && .venv/bin/pip install .
 .venv/bin/awaike local
 ```
 
-Service et tableau de bord sur http://127.0.0.1:8787, joignables depuis cette machine seulement. Les données vont dans `./awaike_donnees` (`--dossier` pour changer). Ensuite, suivre [INTEGRATION.md](INTEGRATION.md) à partir de l'étape 2.
+Service et tableau de bord sur http://127.0.0.1:8787, joignables depuis cette machine seulement. Les données vont dans `./awaike_donnees` (`--dossier` pour changer). Créer une veille dans la page, puis suivre son onglet « Brancher ».
 
-`--demo` fait jouer de faux joueurs en boucle. Le bouton « Lancer une démonstration » en joue une seule, sans rien enregistrer.
-
-`python debat/serveur.py` fait la même chose sans installation, avec les données dans `debat/donnees`.
+`--demo` lance la démonstration. `python debat/serveur.py` fait la même chose sans installation, avec les données dans `debat/donnees`.
 
 ## 2. Code uniquement
 
-Aucun service, aucun port, aucun appel réseau :
+Aucun service, aucun port :
 
 ```python
 from awaike import Awaike
 
-veille = Awaike("donnees_awaike")            # sans dossier, rien n'est conservé
-partie = veille.creer_partie([
-    {"nom": "Léa", "sensibilite": 0.7},
-    {"nom": "Marc", "sensibilite": 0.3},
-])
+awaike = Awaike("donnees_awaike")                  # sans dossier, rien n'est conservé
 
-def faire_parler(d):                         # appelle ton LLM
-    r = mon_llm(d["joueur"], d["a_lire"], d["raisons"])
-    return None if r["passe"] else {"texte": r["texte"], "vise": r["vise"]}
+def reveiller(r):                                  # appelle ton agent, avec tes clés
+    print(r["besoin"], r["indices"], r["derniers"])
 
-partie.debattre(faire_parler, duree=300, sur_message=lambda joueur, m: print(joueur, m["texte"]))
-partie.finir()
-veille.apprendre()                           # après quelques parties
-veille.fermer()
+veille = awaike.veille("exemples/incident.yaml", au_reveil=reveiller)      # ou un dictionnaire
+veille.donner(ping=1, latence=120)
+reveil = veille.donner(latence=840, tickets="Le site est très lent")
+if reveil:
+    veille.retour(reveil["reveil"], utile=True)
+awaike.fermer()
 ```
 
-- Avec un LLM asynchrone : `await partie.debattre_async(faire_parler)`.
-- Avec des humains ou des votes : `partie.ouvrir()`, `message()`, `vote()`, `passe()`, `elimination()`, `interet()`, `information()`, `attendre()`, `fermer()`. Chacun rend la décision décrite dans [API.md](API.md). Une demande incorrecte lève `awaike.Refus`.
-- Pour voir ce qui se passe : `veille.tableau()` ouvre le tableau de bord du programme et rend son adresse.
+- `veille.regler(sensibilite=0.7, importances={"latence": 0.9}, valeurs={"maintenance": 1})`, `veille.etat()`, `veille.supprimer()`.
+- `awaike.tableau()` ouvre le tableau de bord du programme et rend son adresse.
+- Une demande incorrecte lève `awaike.Refus`.
+- Module débats : `awaike.creer_partie(agents)`, puis `partie.debattre(faire_parler)` ou `await partie.debattre_async(faire_parler)`.
 
-Une application JavaScript doit utiliser le mode local ou SaaS : le moteur est en Python.
+Une application dans un autre langage utilise le mode local ou SaaS : le moteur est en Python.
 
 ## 3. SaaS
 
-Chaque client a sa clé, ses parties, ses retours et son propre réseau. Rien n'est partagé entre eux.
+Chaque client a sa clé, ses veilles, ses réponses et ses propres réseaux. Rien n'est partagé entre eux.
 
 Sur un serveur avec Docker, un nom de domaine pointant vers lui et les ports 80 et 443 ouverts :
 
@@ -83,8 +79,8 @@ docker compose exec awaike awaike cle lister
 docker compose exec awaike awaike cle revoquer IDENTIFIANT
 ```
 
-Une clé créée ou révoquée est prise en compte tout de suite. Limites par défaut, par client : 100 parties ouvertes, 1 million d'événements par mois (`--parties` et `--evenements` à la création), 50 demandes par seconde. Au-delà, réponse 429. Une partie sans événement depuis 6 heures est fermée à la création d'une autre.
+Une clé créée ou révoquée est prise en compte tout de suite. Limites par défaut, par client : 50 veilles, 1 million d'envois par mois (`--evenements` à la création), 50 demandes par seconde. Au-delà, réponse 429.
 
 Sans Docker : `awaike saas`, à placer derrière un serveur HTTPS.
 
-**Ce qui manque avant de le vendre :** inscription en ligne, paiement, page d'administration, sauvegarde automatique du volume `donnees`, conditions d'utilisation et protection des données (les messages des joueurs passent par le service). Le service tient dans un seul processus et les parties en cours sont perdues au redémarrage : cela convient à un début, pas à une forte charge. Le débit maximal n'a pas été mesuré.
+**Ce qui manque avant de le vendre :** inscription en ligne, paiement, page d'administration, sauvegarde automatique du volume `donnees`, conditions d'utilisation et protection des données (les messages de tes sources passent par le service). Le service tient dans un seul processus : cela convient à un début, pas à une forte charge. Le débit maximal n'a pas été mesuré. Les indices `texte` ne sont pas dans l'image Docker : leurs modèles sont lourds.

@@ -193,7 +193,7 @@ def http_brut(chemin, port=srv.server_address[1], methode="GET", **h):
     return r.status, r.read().decode()
 
 
-assert [http_brut(x)[0] for x in ("/", "/tableau.js", "/moteur.js", "/parties", "/reseau", "/moteur.py", "/../moteur.py")] == [200, 200, 200, 401, 401, 401, 401]
+assert [http_brut(x)[0] for x in ("/debat", "/tableau.js", "/moteur.js", "/parties", "/reseau", "/moteur.py", "/../moteur.py")] == [200, 200, 200, 401, 401, 401, 401]
 id = v.creer_partie(J)
 v.evenement(id, type="message", auteur="Léa", texte="secret", visible_par=["Zoé"])
 v.evenement(id, type="phase", phase="debat", quand=0)
