@@ -1,0 +1,15 @@
+Could not reach the Hub (Cannot reach https://huggingface.co/api/models/intfloat/multilingual-e5-small: offline mode is enabled. To disable it, please unset the `HF_HUB_OFFLINE` environment variable.). Using cached commit hash for 'intfloat/multilingual-e5-small'.
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 8572.46it/s]
+250 perte 0.794  AP signaux connus 0.846  AP signaux de validation 0.900  40s
+500 perte 0.683  AP signaux connus 0.894  AP signaux de validation 0.930  73s
+750 perte 0.666  AP signaux connus 0.898  AP signaux de validation 0.936  116s
+1000 perte 0.625  AP signaux connus 0.909  AP signaux de validation 0.939  144s
+1250 perte 0.658  AP signaux connus 0.912  AP signaux de validation 0.942  172s
+1500 perte 0.648  AP signaux connus 0.917  AP signaux de validation 0.947  200s
+1750 perte 0.593  AP signaux connus 0.918  AP signaux de validation 0.947  231s
+2000 perte 0.635  AP signaux connus 0.918  AP signaux de validation 0.949  261s
+2250 perte 0.657  AP signaux connus 0.919  AP signaux de validation 0.949  292s
+2500 perte 0.590  AP signaux connus 0.920  AP signaux de validation 0.948  317s
+2750 perte 0.526  AP signaux connus 0.920  AP signaux de validation 0.948  337s
+3000 perte 0.558  AP signaux connus 0.920  AP signaux de validation 0.948  358s
+paramètres 1922 configurations vues 192000

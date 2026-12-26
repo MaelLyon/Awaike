@@ -1,0 +1,93 @@
+# API du service de débat
+
+JSON en UTF-8, 256 Ko au maximum par requête. Si `VEILLE_JETON` est défini, ajouter `Authorization: Bearer <jeton>` à chaque requête.
+
+| Requête | Corps | Réponse |
+|---|---|---|
+| `GET /sante` | | `{ok, version, retours, parties}` |
+| `POST /parties` | `{joueurs, reglages?}` | `201 {partie}` |
+| `POST /parties/{partie}/evenements` | un événement | une décision |
+| `POST /parties/{partie}/retours` | `{id, voulait_parler}` | `{ok}` (réponse à un sondage) |
+| `DELETE /parties/{partie}` | | `{ok}` |
+| `POST /apprendre` | | `{appris, version, raison?}` |
+| `POST /version` | `{version}` | `{version}` (0 = réseau de départ) |
+
+Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (jeton), 404 (partie ou adresse inconnue), 413 (trop long), 500.
+
+Les parties sont en mémoire : un redémarrage les perd. Les retours et les versions du réseau sont conservés dans `debat/donnees/`.
+
+## Joueur
+
+| Champ | |
+|---|---|
+| `nom` | obligatoire, unique (majuscules et accents ignorés) |
+| `sensibilite` | 0 à 1, 0,5 par défaut |
+| `importances` | facultatif : poids souhaité d'un signal pour ce joueur, de 0,05 à 1, ex. `{"accuse": 1, "silence": 0.1}` |
+| `humain` | `true` : jamais désigné |
+
+## Réglages d'une partie
+
+| Champ | Défaut | |
+|---|---|---|
+| `silence_secondes` | 20 | durée au bout de laquelle le silence compte pleinement |
+| `cloture_secondes` | 40 | silence au bout duquel le débat est à clore |
+| `max_paroles` | 40 | nombre maximal de messages par débat |
+| `oubli` | 0,6 | ce qui reste d'une interpellation après chaque nouveau message |
+| `sondage` | 0 | part des décisions qui proposent un sondage |
+
+## Événements
+
+Champs communs, facultatifs : `id` (le même `id` renvoyé deux fois ne compte qu'une fois : utile pour réessayer sans risque) et `quand` (secondes ; heure du service par défaut. En fournir un pour **tous** les événements d'une partie, ou pour aucun).
+
+| `type` | Champs |
+|---|---|
+| `phase` | `phase` : `debat` ou `autre` ; `duree` en secondes, facultatif. Remet les votes et les interpellations à zéro |
+| `message` | `auteur`, `texte`, `vise?`, `visible_par?` (`"tous"` ou liste de noms) |
+| `passe` | `joueur` : celui qui a la parole n'a rien à dire |
+| `vote` | `auteur`, `cible` (ou `null`) |
+| `elimination` | `joueur` |
+| `interet` | `joueur`, `pour`, `force` 0 à 1 : il soupçonne ou protège quelqu'un |
+| `information` | `joueur`, `force` 0 à 1 : il a quelque chose à révéler, jusqu'à ce qu'il parle |
+| `tic` | rien : redemander une décision après une attente |
+
+`vise` : `{"Marc": "accuse"}`, tons `accuse`, `question`, `defend`, `mentionne`. Sans ce champ, le service cherche les noms et quelques mots français dans le texte. C'est un secours : il ne comprend ni l'ironie, ni « celui qui a voté en dernier ». Envoyer `{}` si personne n'est visé.
+
+## Décisions
+
+| `decision` | Que faire |
+|---|---|
+| `parler` | Appeler le LLM de `joueur`, puis envoyer son `message` ou `passe` |
+| `attendre` | Envoyer un `tic` dans `relancer_dans` secondes, sauf autre événement d'ici là |
+| `clore` | Terminer le débat, passer au vote |
+| `hors_debat` | Rien : événement enregistré |
+
+```json
+{
+  "decision": "parler",
+  "id": "a1b2c3d4e5f6-7",
+  "joueur": "Marc",
+  "envie": 0.98,
+  "raisons": ["on m'accuse", "je n'ai pas parlé depuis longtemps"],
+  "a_lire": [{"auteur": "Léa", "texte": "Marc est un loup"}],
+  "envies": {"Léa": 0.0, "Marc": 0.98, "Inès": 0.31}
+}
+```
+
+`envies` sert au suivi et au réglage. Il ne doit jamais être montré aux joueurs.
+
+Tant que ce joueur n'a ni parlé ni passé, toute autre requête renvoie **la même décision, avec le même `id`**. Si le LLM échoue, envoyer `passe` débloque la partie, mais compte comme un réveil inutile.
+
+## Exemple
+
+```bash
+curl -s localhost:8787/parties -d '{"joueurs":[{"nom":"Léa"},{"nom":"Marc"},{"nom":"Inès"}]}'
+```
+
+Avec l'identifiant reçu à la place de `PARTIE` :
+
+```bash
+curl -s localhost:8787/parties/PARTIE/evenements -d '{"type":"phase","phase":"debat"}'
+```
+```bash
+curl -s localhost:8787/parties/PARTIE/evenements -d '{"type":"message","auteur":"Léa","texte":"Marc est un loup"}'
+```

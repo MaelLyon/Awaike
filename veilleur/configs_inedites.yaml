@@ -1,0 +1,27 @@
+# Une configuration = ce qu'un LLM écrit à partir d'un besoin en langage courant.
+# Aucune de ces situations, ni aucun de leurs signaux textuels, n'est vu à l'entraînement.
+client_a_risque:
+  besoin: "Préviens-moi si un client risque de nous quitter."
+  signaux: [mecontentement, retard_livraison, {metrique: commandes, sens: baisse}]
+  signaux_requis: 3
+  memoire_jours: 10
+equipe_epuisee:
+  besoin: "Alerte-moi si une équipe est en train de craquer."
+  signaux: [surcharge, envie_depart, {metrique: absences, sens: hausse}]
+  signaux_requis: 2
+  memoire_jours: 14
+intrusion:
+  besoin: "Dis-moi si quelqu'un essaie d'entrer dans nos systèmes."
+  signaux: [acces_suspect, hameconnage, {metrique: connexions, sens: hausse}]
+  signaux_requis: 2
+  memoire_jours: 3
+opportunite_vente:
+  besoin: "Repère les clients prêts à acheter davantage."
+  signaux: [projet_expansion, demande_tarif, {metrique: visites, sens: hausse}]
+  signaux_requis: 2
+  memoire_jours: 14
+rupture_appro:
+  besoin: "Préviens-moi avant qu'on manque de matière."
+  signaux: [fournisseur_defaillant, rupture_matiere, {metrique: stock, sens: baisse}]
+  signaux_requis: 2
+  memoire_jours: 7

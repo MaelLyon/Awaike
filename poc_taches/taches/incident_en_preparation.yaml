@@ -1,0 +1,16 @@
+tache: incident_en_preparation
+besoin: "Préviens-moi si un incident technique se prépare."
+entrees:
+  ping_serveur:    {type: metrique, normal: 1, alerte: 0, importance: 0.9, fraicheur_minutes: 30}
+  latence_azure:   {type: metrique, normal: 100, alerte: 800, importance: 0.6, fraicheur_minutes: 30}
+  tickets_support: {type: texte, cherche: ["Quelque chose ne fonctionne pas", "Quelque chose est trop lent", "Il est impossible de faire quelque chose"], importance: 0.7, memoire_minutes: 120}
+  heure:           {type: heure, plage: "20:00-07:00", importance: 0.3}
+  maintenance:     {type: manuel, valeur: 0, effet: baisse, importance: 0.9}   # 1 = maintenance en cours
+# « importance », « valeur » et « sensibilite » sont des entrées du réseau, pas ses poids
+minimum_informations: 2        # métriques et textes réellement reçus ; en dessous, on ne fait rien
+decision: reseau
+couches: auto                  # le LLM choisit ; pour l'imposer : [16], [16, 8]...
+sensibilite: 0.5               # 0 = déranger moins, 1 = rater moins
+verification: oui              # relit les textes avec un modèle plus fin avant de réveiller ; non = appel direct
+reveil: agent_llm
+repos_minutes: 180

@@ -1,0 +1,6 @@
+# Une source alimente une entrée ; plusieurs tâches peuvent écouter la même.
+ping_serveur:    {connecteur: ping, toutes_les_minutes: 10}
+latence_azure:   {connecteur: azure_monitor, toutes_les_minutes: 10}
+tickets_support: {connecteur: tickets, toutes_les_minutes: 10}
+mails_client:    {connecteur: messagerie, toutes_les_minutes: 30, expediteur: "achats@dupont.example"}
+commandes_sap:   {connecteur: sap_commandes, toutes_les_minutes: 720, client: "DUPONT", fenetre_jours: 7}

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Poste de veille</title>
+<meta name="claude:search" content="Tableau de suivi d'un prototype de veille : trois tâches écoutent des sources simulées (ping, Azure, tickets, mails, SAP) et décident quand réveiller un agent LLM ou un workflow. On lance la lecture du flux, on juge les réveils, on change les réglages manuels, on accepte les consignes d'un LLM simulé, et un schéma montre ce qui circule dans le réseau de neurones, dont le LLM peut choisir la taille. Frise horizontale bleu clair et marqueurs magenta. Monitoring, supervision, dashboard d'alertes.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--mer:light-dark(#bfe3ee,#12303b);--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#eaf3f2);--doux:light-dark(#4a5c66,#a3b8c0);--trait:light-dark(#cfd6cd,#2b434e);--brun:light-dark(#a8551b,#e0935a);--rose:light-dark(#d6127e,#ff6fb5);--surrose:light-dark(#fff,#2a0418)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}.band>*{max-width:1240px;margin-inline:auto}
+.mer{background:var(--mer)}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.05;margin:0;font-weight:800}h2{font-size:24px;line-height:1.15;margin:0 0 6px;font-weight:800}h3{font-size:17px;margin:22px 0 4px}
+p{margin:0 0 12px;max-width:68ch}.doux{color:var(--doux);font-size:14px}
+button,select{font:600 16px/1.2 Overpass,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);border:2px solid var(--ink);border-radius:6px;min-height:44px;padding:8px 14px;cursor:pointer}
+button:hover{background:var(--ink);color:var(--bg)}button.fort{background:var(--rose);border-color:var(--rose);color:var(--surrose)}button.fort:hover{filter:brightness(.92)}
+.occupe button:not(#lire){opacity:.5;cursor:progress}button:disabled{opacity:.45;cursor:default;background:var(--bg);color:var(--ink)}
+:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--rose)}input[type=checkbox]{width:22px;height:22px;accent-color:var(--rose);flex:none;margin:0}
+label.case{display:flex;gap:10px;align-items:center;min-height:44px}
+.haut{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:end;justify-content:space-between}
+#date{font-size:20px;font-weight:600}.cmd{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#taches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-block:20px 0}
+#taches button{text-align:left;border-color:transparent;border-radius:8px 8px 0 0;padding:12px 14px;background:color-mix(in srgb,var(--bg) 45%,transparent);display:grid;align-content:start;gap:4px;overflow-wrap:anywhere}
+#taches button:hover{background:var(--bg);color:var(--ink)}#taches [aria-pressed=true]{background:var(--bg)}
+#taches small{font-weight:400;font-size:14px}.reveille{color:var(--rose);font-weight:600!important}
+#frise{padding-top:20px;position:relative}#g{display:block;width:100%;touch-action:pan-y}
+#g text{fill:var(--ink);font:600 14px Overpass,"Segoe UI",sans-serif}#g .p{font-weight:400;font-size:13px;fill:var(--doux)}
+#bulle{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);padding:8px 12px;border-radius:6px;font-size:14px;line-height:1.45;max-width:280px;z-index:2}
+.deux{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(28px,5vw,72px)}
+.cas{border-top:1px solid var(--trait);padding:14px 0}.cas b{font-size:17px}.cas .cmd{margin-top:8px}.cas blockquote{margin:4px 0;color:var(--doux)}
+.reg{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline}.reg input{grid-column:1/-1}.reg output{font-weight:800}
+.appris{grid-column:1/-1;font-size:14px;color:var(--brun);font-weight:600}
+.duel{display:grid;gap:18px;margin-top:16px}.duel div.l{display:grid;grid-template-columns:minmax(0,12em) minmax(0,1fr);gap:4px 14px;align-items:center}
+.barre{display:flex;align-items:center;gap:10px}.barre i{display:block;height:18px;border-radius:0 4px 4px 0;background:var(--brun);min-width:2px}.barre i.moi{background:var(--rose)}
+#n{display:block;width:100%}#n text{fill:var(--ink);font:600 14px Overpass,"Segoe UI",sans-serif}#n circle{cursor:pointer}.cle{display:flex;gap:20px;flex-wrap:wrap;margin:6px 0;font-size:14px}.cle i{display:inline-block;width:22px;height:5px;border-radius:3px;margin-right:7px;vertical-align:middle}
+table{border-collapse:collapse;width:100%}th{text-align:left;font-size:14px;color:var(--doux);font-weight:600}td,th{padding:10px 14px 10px 0;border-bottom:1px solid color-mix(in srgb,var(--ink) 22%,transparent);vertical-align:top}
+.panne{color:var(--rose);font-weight:600}#msg{font-weight:600;min-height:1.5em}
+@media(max-width:760px){.deux{grid-template-columns:minmax(0,1fr)}.duel div.l{grid-template-columns:minmax(0,1fr)}#taches{gap:4px}#taches button{padding:10px 8px;font-size:14px}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--trait)}.stack td{display:flow-root;border:0;padding:3px 0 3px 8em}.stack td::before{content:attr(data-l);float:left;width:7.5em;margin-left:-8em;color:var(--doux);font-size:14px}}
+</style></head><body>
+<header class="band mer" style="padding-bottom:0">
+ <div class="haut"><div><h1>Poste de veille</h1><div class="doux">Sources, agent et workflow simulés. Aucun appel réel n'est fait.</div></div><div id="date" aria-live="off">Chargement du flux…</div></div>
+ <div class="cmd" style="margin-top:16px"><button id="lire" class="fort">Lire</button><button id="suivant">Prochain réveil</button>
+  <select id="vitesse" aria-label="Vitesse de lecture"><option value="4">8 h par seconde</option><option value="12" selected>1 jour par seconde</option><option value="36">3 jours par seconde</option></select>
+  <select id="fenetre" aria-label="Période affichée"><option value="288">2 derniers jours</option><option value="1008" selected>7 derniers jours</option><option value="0">Tout le flux lu</option></select>
+  <button id="zero">Tout recommencer</button></div>
+ <div id="taches"></div>
+</header>
+<main>
+<section class="band" id="frise" style="padding-top:20px"><div id="besoin" style="margin-bottom:10px"></div><svg id="g" role="img" aria-label="Entrées et score de la tâche au fil du temps"></svg><div id="bulle" hidden></div>
+ <label class="case"><input type="checkbox" id="verite">Montrer les vrais cas du scénario (connus seulement parce que tout est simulé)</label></section>
+<section class="band" id="dedans" style="padding-top:8px"><h2>Dans le réseau</h2>
+ <div class="cmd" style="margin-block:8px"><select id="vue" aria-label="Ce que montre le schéma"><option value="signal">Ce qui passe à cet instant</option><option value="poids">Force des liaisons</option><option value="appris">Ce que l'entraînement a changé</option></select><button id="present" hidden>Revenir à maintenant</button></div>
+ <p id="legende"></p><svg id="n" role="img" aria-label="Schéma du réseau : entrées, couches de neurones, avis"></svg><div class="cle" id="cle"><span><i style="background:var(--rose)"></i>pousse au réveil</span><span><i style="background:var(--brun)"></i>freine le réveil</span></div><p id="neurone" class="doux" aria-live="polite">Touche un neurone pour voir ce qui le fait réagir.</p><div id="sans"></div><div id="taille" style="margin-top:28px"></div></section>
+<section class="band deux" style="padding-top:8px"><div>
+  <h2>Réveils à juger</h2><p>Tes réponses servent à entraîner le réseau. Les cas ignorés permettent de trouver ce que la veille a raté.</p>
+  <label class="case"><input type="checkbox" id="auto">Un faux responsable répond à ma place, accepte les propositions du LLM (consignes et taille) et entraîne le réseau chaque semaine</label>
+  <div class="cmd" style="margin-block:10px"><button id="apprendre" class="fort">Entraîner le réseau</button><button id="ignores">Proposer des cas ignorés</button></div>
+  <div id="msg" role="status"></div><div id="cas"></div>
+  <div id="llm"></div>
+ </div><div><h2>Réglages de la tâche</h2><p>Tes réglages sont des entrées du réseau : ils agissent tout de suite, sans changer ses poids. Les poids viennent de l'entraînement, des réponses et des consignes du LLM.</p><div id="reglages"></div></div></section>
+<section class="band mer"><h2>Tes réglages face à la configuration de départ</h2><div id="duel"></div></section>
+<section class="band"><h2>Sources</h2><table class="stack"><thead><tr><th>Source</th><th>Connecteur</th><th>Dernière information</th><th>État</th><th>Écoutée par</th></tr></thead><tbody id="sources"></tbody></table></section>
+</main>
+<script src="moteur.js"></script>
+<script>{
+const neuf=t=>structuredClone(t.p0),$=i=>document.getElementById(i),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),CLE='poste-de-veille-3';
+const LIB={incident_en_preparation:'Incident en préparation',serveur_injoignable:'Serveur injoignable',client_a_risque:'Client à risque',ping_serveur:'Ping du serveur',latence_azure:'Latence Azure',tickets_support:'Tickets support',mails_client:'Mails de Dupont',commandes_sap:'Commandes SAP',heure:'Nuit',maintenance:'Maintenance en cours',agent_llm:'agent LLM',workflow_n8n:'workflow n8n'},lib=x=>LIB[x]||x;
+const nb=(x,d=2)=>x.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d});
+let T,FLUX,SRC,S,choix,minuteur=null,N;
+const date=i=>new Date(new Date(FLUX.debut).getTime()+i*6e5),dit=(i,o={weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})=>date(i).toLocaleString('fr-FR',o);
+const vrai=(t,i)=>t.vrai.some(([a,b])=>a<=i&&i<=b);
+function depart(){return{i:0,choix:'incident_en_preparation',auto:false,t:Object.fromEntries(T.map(t=>[t.nom,{cfg:structuredClone(t.base),p:t.reseau?neuf(t):null,p0:t.reseau?neuf(t):null,ver:0,taille:null,nt:0,vh:[],con:[],pro:[],versions:[],s:[],e:[],r:[],der:null,ret:{},prop:[],chg:null,om:{r:[],der:null}}]))}}
+function avancer(){                                 // un pas de 10 minutes, pour toutes les tâches
+  if(S.i>=N)return false;const i=S.i++;let rev=false;
+  for(const t of T){const z=S.t[t.nom];z.vh.push(z.cfg.val.find(v=>v!=null)??0);const x=evaluer(t,z.cfg,z.p,i,z.der);z.s.push(x.s==null?-1:Math.round(x.s*1000));z.e.push(x.e);if(x.e===4){z.r.push(i);z.der=i;rev=true}
+    const o=evaluer(t,t.base,t.reseau?t.p0:null,i,z.om.der);if(o.e===4){z.om.r.push(i);z.om.der=i}}      // la configuration de départ tourne en parallèle
+  return rev}
+let graine=7;const hasard=()=>{graine=(graine*16807)%2147483647;return graine/2147483647};
+function ignores(t,n,de=0){const z=S.t[t.nom],l=[];for(let i=de;i<S.i;i++)if((z.e[i]===0||z.e[i]===3)&&z.s[i]>=0&&!(i in z.ret))l.push(i);
+  const h=l.slice().sort((a,b)=>z.s[b]-z.s[a]).slice(0,10*n),out=new Set();for(let k=0;k<n/2&&h.length;k++)out.add(h.splice(Math.floor(hasard()*h.length),1)[0]);
+  for(let k=0;out.size<Math.min(n,l.length)&&k<999;k++)out.add(l[Math.floor(hasard()*l.length)]);return[...out]}
+// un cas jugé se relit avec la valeur manuelle qu'il avait à ce moment-là
+const relire=(t,i)=>lire(t,S.t[t.nom].cfg.val.map(v=>v==null?null:S.t[t.nom].vh[i]),i),cles=z=>Object.keys(z.ret).map(Number);
+const proposer=t=>{const z=S.t[t.nom];return llmSimule(t,z.cfg,z.p,cles(z).map(i=>{const[X,M]=relire(t,i);return{X,M,y:z.ret[i],s:z.s[i]<0?null:z.s[i]}}),z.con)};
+// calculs longs dans un « worker », pour ne pas figer la page
+let ouvrier=null,no=0,occupe=false;const attente={};
+function calculer(t,plus,dire){const z=S.t[t.nom],ids=cles(z),m={id:++no,t:{noms:t.noms,rejeu:t.rejeu,signe:t.signe},p0:{c:tailles(z.p0).join(),p:z.p0},cfg:structuredClone(z.cfg),L:ids.map(i=>relire(t,i)),Y:ids.map(i=>+z.ret[i]),consignes:structuredClone(z.con),taille:tailles(z.p0),...plus};
+  if(!ouvrier){ouvrier=new Worker('moteur.js');ouvrier.onmessage=({data:d})=>{const a=attente[d.id];if(d.etape)return a.dire?.(d.etape);delete attente[d.id];d.erreur?a.non(Error(d.erreur)):a.oui(d.fini)};ouvrier.onerror=e=>{for(const k in attente){attente[k].non(Error(e.message));delete attente[k]}ouvrier=null}}
+  return new Promise((oui,non)=>{attente[m.id]={oui,non,dire};ouvrier.postMessage(m)})}
+function retenir(t,x){const z=S.t[t.nom];z.p=x.p;z.p0=x.p0;z.versions.push({i:S.i,p:x.p,p0:x.p0});z.ver=z.versions.length;z.chg??=S.i}
+const pl=(n,m)=>`${n} ${m}${n>1?'s':''}`,direTaille=c=>!c.length?'sans couche, simple somme':new Set(c).size===1?`${pl(c.length,'couche')} de ${pl(c[0],'neurone')}`:`${c.length} couches de ${c.slice(0,-1).join(', ')} et ${c.at(-1)} neurones`;
+async function ajuster(t){const z=S.t[t.nom],n=cles(z).length;if(n<10&&!z.con.length)return`Il faut au moins 10 réponses, ou une consigne du LLM (${pl(n,'réponse')} pour l'instant).`;
+  retenir(t,await calculer(t,{action:'entrainer'}));return`Réseau entraîné avec ${pl(n,'réponse')} et ${pl(z.con.length,'consigne')}.`}
+async function choisir(t,dire){const z=S.t[t.nom],y=Object.values(z.ret),oui=y.filter(x=>x).length;if(Math.min(oui,y.length-oui)<4)return`Le LLM a besoin d'au moins 4 vrais besoins et 4 cas sans besoin parmi les réponses pour comparer (${oui} et ${y.length-oui} pour l'instant). La taille ne change pas.`;
+  const x=await calculer(t,{action:'choisir',candidats:CANDIDATS},([i,n,c])=>dire?.(`Le LLM essaie la taille ${i+1} sur ${n} : ${direTaille(c)}…`));retenir(t,x);z.taille={i:S.i,couches:x.couches,meilleur:x.meilleur,n:x.n,essais:x.essais};z.nt=y.length;return`Taille choisie par le LLM : ${direTaille(x.couches)}.`}
+async function semaine(){                           // le faux responsable : réponses, consignes, taille, entraînement
+  for(const t of T)if(t.reseau){const z=S.t[t.nom];for(const r of z.r)z.ret[r]??=vrai(t,r);for(const r of ignores(t,20,Math.max(0,S.i-1008)))z.ret[r]=vrai(t,r);z.con.push(...proposer(t));z.pro=[];
+    const y=Object.values(z.ret),o=y.filter(x=>x).length;if(t.auto&&Math.min(o,y.length-o)>=4&&y.length>=2*z.nt){$('date').textContent='Le LLM compare des tailles de réseau…';await choisir(t)}else await ajuster(t)}}
+const due=()=>S.auto&&S.i%1008===0&&S.i>0;
+async function pendant(f){occupe=true;document.body.classList.add('occupe');try{return await f()}catch(e){console.error(e);return'Le calcul a échoué. Réessaie.'}finally{occupe=false;document.body.classList.remove('occupe')}}
+function garder(){try{localStorage.setItem(CLE,JSON.stringify(S))}catch{}}
+
+const tache=()=>T.find(t=>t.nom===S.choix);
+function dessiner(){                                // frise : une bande par entrée, puis le score
+  const t=tache(),z=S.t[t.nom],W=$('g').clientWidth||700,etroit=W<560,x0=etroit?0:150,L=t.X.length,h=42,ec=etroit?28:14,sc=t.reseau?92:0,haut=etroit?22:4,Ht=haut+L*(h+ec)+sc+(sc?ec:0)+54;
+  const f=+$('fenetre').value,b=Math.max(S.i,1),a=f?Math.max(0,b-f):0,n=Math.max(b-a,1),px=i=>x0+(i-a)/(f&&b<f?f:n)*(W-x0-6),pas=Math.max(1,Math.floor(n/(W-x0)*1.2));let g='';
+  const bas=haut+L*(h+ec)+sc+(sc?ec:0);
+  if($('verite').checked)for(const[p,q]of t.vrai)if(q>=a&&p<b)g+=`<rect x="${px(Math.max(p,a))}" y="0" width="${Math.max(3,px(Math.min(q,b))-px(Math.max(p,a)))}" height="${bas}" fill="var(--mer)"/>`;
+  const jours=n/144,jp=jours>25?7:jours>10?3:jours>4&&W<560?2:1;for(let i=Math.ceil(a/144)*144;i<b;i+=144*jp)g+=`<line x1="${px(i)}" x2="${px(i)}" y1="0" y2="${bas}" stroke="var(--trait)"/><text class="p" x="${px(i)+3}" y="${bas+48}">${dit(i,{day:'numeric',month:'short'})}</text>`;
+  t.X.forEach((l0,j)=>{const l=t.manuel[j]?z.vh.map(v=>v*1000):l0,y=haut+j*(h+ec)+h;let d='',trou='',k=a;
+    for(;k<b;k+=pas){let m=-1;for(let q=k;q<Math.min(k+pas,b);q++)m=Math.max(m,l[q]);const X0=px(k).toFixed(1),X1=px(Math.min(k+pas,b)).toFixed(1);if(m<0)trou+=`M${X0} ${y-h}H${X1}V${y}H${X0}Z`;else if(m>0)d+=`M${X0} ${y}V${(y-m/1000*h).toFixed(1)}H${X1}V${y}Z`}
+    g+=`<path d="${trou}" fill="var(--trait)"/><path d="${d}" fill="var(--brun)"/><line x1="${x0}" x2="${W}" y1="${y}" y2="${y}" stroke="var(--ink)" opacity=".5"/><text x="0" y="${etroit?y-h-5:y-h/2+5}">${esc(lib(t.noms[j]))}</text>`});
+  if(t.reseau){const y=haut+L*(h+ec)+sc,Y=s=>y-s/1000*sc;let d='';for(let k=a;k<b;k+=pas){let m=-1;for(let q=k;q<Math.min(k+pas,b);q++)m=Math.max(m,z.s[q]);if(m<0)continue;d+=(d?'L':'M')+px(k).toFixed(1)+' '+Y(m).toFixed(1)}
+    g+=`<line x1="${x0}" x2="${W}" y1="${Y(500)}" y2="${Y(500)}" stroke="var(--rose)" stroke-dasharray="5 4"/><path d="${d}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"/><line x1="${x0}" x2="${W}" y1="${y}" y2="${y}" stroke="var(--ink)" opacity=".5"/><text x="0" y="${etroit?y-sc-6:y-sc/2-3}">Avis du réseau</text>`+(etroit?'':`<text class="p" x="0" y="${y-sc/2+14}">réveil au-dessus du trait</text>`)}
+  for(const r of z.r)if(r>=a&&r<b){const v=z.ret[r],X=px(r);g+=`<line x1="${X}" x2="${X}" y1="0" y2="${bas+10}" stroke="var(--rose)" stroke-width="2"/><circle cx="${X}" cy="${bas+18}" r="8" fill="${v===undefined?'var(--bg)':'var(--rose)'}" stroke="var(--rose)" stroke-width="2"/>`+(v===undefined?'':v?`<path d="M${X-4} ${bas+18}l3 3 5-6" fill="none" stroke="var(--surrose)" stroke-width="2"/>`:`<path d="M${X-3} ${bas+15}l6 6m0-6l-6 6" stroke="var(--surrose)" stroke-width="2"/>`)}
+  if(t.reseau&&S.vu!=null&&S.vu>=a&&S.vu<b)g+=`<path d="M${px(S.vu)-7} 0h14l-7 10z" fill="var(--ink)"/><line x1="${px(S.vu)}" x2="${px(S.vu)}" y1="0" y2="${bas}" stroke="var(--ink)" stroke-dasharray="3 3"/>`;
+  g+=`<line id="cur" y1="0" y2="${bas}" stroke="var(--ink)" visibility="hidden"/>`;
+  const s=$('g');s.setAttribute('height',Ht);s.setAttribute('viewBox',`0 0 ${W} ${Ht}`);s.innerHTML=g;s.onpointermove=e=>{const R=s.getBoundingClientRect(),X=e.clientX-R.left,i=Math.floor(a+(X-x0)/(W-x0-6)*(f&&b<f?f:n));if(X<x0||i<a||i>=b){s.onpointerleave();return}
+    const B=$('bulle');B.hidden=false;B.innerHTML=`<b>${dit(i)}</b><br>`+t.noms.map((m,j)=>`${esc(lib(m))} : ${vu1(t,j,i)}`).join('<br>')+(z.s[i]>=0?`<br>Avis du réseau : ${Math.round(z.s[i]/10)} %`:'')+`<br>${esc(ETATS[z.e[i]])}`;
+    const P=$('frise').getBoundingClientRect(),l=e.clientX-P.left;B.style.left=Math.max(8,Math.min(l+14,P.width-B.offsetWidth-8))+'px';B.style.top=(e.clientY-P.top+(e.clientY-P.top>B.offsetHeight+24?-B.offsetHeight-14:18))+'px';const c=$('cur');c.setAttribute('x1',X);c.setAttribute('x2',X);c.setAttribute('visibility','visible')};
+  s.onclick=e=>{const X=e.clientX-s.getBoundingClientRect().left,i=Math.floor(a+(X-x0)/(W-x0-6)*(f&&b<f?f:n));if(X>=x0&&i>=a&&i<b){S.vu=i;$('vue').value='signal';dessiner();reseau()}};
+  s.onpointerleave=()=>{$('bulle').hidden=true;$('cur')?.setAttribute('visibility','hidden')};
+}
+const vu1=(t,j,i)=>t.manuel[j]?(S.t[t.nom].vh[i]?'oui':'non'):t.X[j][i]<0?'inconnu':nb(t.X[j][i]/1000);
+const textes=(t,i)=>{const n=Object.entries(t.config.entrees).filter(e=>e[1].type==='texte');return FLUX.textes.filter(([k,s])=>k<=i&&n.some(([m,c])=>m===s&&i-k<=c.memoire_minutes/10)).slice(-3).map(x=>x[2])};
+function carte(t,i,ign){const z=S.t[t.nom],v=z.ret[i],q=textes(t,i),b=(val,l)=>`<button data-i="${i}" data-v="${val}" aria-pressed="${v===!!val}" ${v===!!val?'class="fort"':''}>${l}</button>`;
+  return`<div class="cas"><b>${dit(i)}</b> <span class="doux">${ign?'ignoré':'réveil de l’'+lib(t.config.reveil).replace('workflow','envoi au workflow')}${z.s[i]>=0?`, avis du réseau ${Math.round(z.s[i]/10)} %`:''}</span><div>${t.noms.map((m,j)=>`${esc(lib(m))} ${vu1(t,j,i)}`).join(', ')}</div>${q.map(x=>`<blockquote>« ${esc(x)} »</blockquote>`).join('')}<div class="cmd">${ign?b(1,'Il fallait réveiller')+b(0,'Bien ignoré'):b(1,'Utile')+b(0,'Pas utile')}${t.reseau?`<button data-vu="${i}">Voir dans le réseau</button>`:''}</div></div>`}
+let neurone=null;                                  // [couche, rang]
+function reseau(){const t=tache(),z=S.t[t.nom];$('dedans').hidden=!t.reseau;if(!t.reseau)return;
+  const c=z.cfg,vue=$('vue').value,signal=vue==='signal',passe=signal&&S.vu!=null&&S.vu<S.i,i=passe?S.vu:Math.max(S.i-1,0),[X,M]=passe?relire(t,i):lire(t,c.val,i),J=trajet(t,z.p,X,M,c.A,c.S),R=(signal?J:liaisons(z.p,c.A,vue==='appris'?z.p0:null)).T,C=tailles(z.p),nc=C.length;
+  if(neurone&&!(neurone[1]<C[neurone[0]]))neurone=null;
+  $('present').hidden=!passe;$('cle').hidden=!signal;
+  $('legende').innerHTML=signal?`<b>${dit(i)} : avis ${Math.round(J.P*100)} %</b>, contre ${Math.round(J.calme*100)} % quand tout est calme. ${passe?'Instant passé, relu avec le réseau et les réglages actuels. ':''}Touche la frise pour choisir un autre instant.`:vue==='poids'?'Plus un trait est épais, plus la liaison est forte. Cette vue ne dépend pas de l’instant.':z.ver===0?'Le réseau n’a pas encore été entraîné sur tes réponses : rien n’a changé.':'Plus un trait est épais, plus tes réponses et les consignes du LLM ont modifié la liaison depuis le pré-entraînement.';
+  const W=$('n').clientWidth||700,et=W<560,Hm=Math.max(...C,1),Ht=Math.max(et?345:390,Math.min(Hm*14,900)),noms=[...t.noms.map(lib),'Sensibilité'],xe=et?12:190,xs=W-(et?24:70),x=l=>l<0?xe:l===nc?xs:et?(nc<2?W*.56:W*.53+(xs-52-W*.53)*l/(nc-1)):xe+(xs-xe)*(l+1.1)/(nc+1.1),pas=l=>Math.min(24,(Ht-24)/C[l]),y=(l,k)=>l<0?16+(k+.5)*(Ht-32)/noms.length:l===nc?Ht/2:Ht/2+(k-(C[l]-1)/2)*pas(l),ray=l=>Math.min(8,pas(l)/2-1);
+  const col=v=>!signal?'var(--ink)':v>0?'var(--rose)':'var(--brun)';let g='';
+  R.forEach((E,l)=>{const m=Math.max(signal?.6:.05,...E.flat().map(Math.abs)),t=[];E.forEach((a,j)=>a.forEach((v,k)=>{const f=Math.abs(v)/m;if(f>.07)t.push([f,j,k,v])}));t.sort((a,b)=>b[0]-a[0]);
+    for(const[f,j,k,v]of t.slice(0,160).reverse()){const x1=x(l-1),y1=y(l-1,j),x2=x(l),y2=y(l,k),q=(x2-x1)*.45,ok=!neurone||(neurone[0]===l&&neurone[1]===k)||(neurone[0]===l-1&&neurone[1]===j);
+      g+=`<path d="M${x1} ${y1}C${x1+q} ${y1} ${x2-q} ${y2} ${x2} ${y2}" fill="none" stroke="${col(v)}" stroke-width="${(f*6).toFixed(2)}" opacity="${ok?((signal?.25:.1)+.6*f).toFixed(2):.04}"/>`}});
+  noms.forEach((m,j)=>{const v=j<X.length?X[j]:c.S,val=j===X.length?nb(c.S):vu2(t,j,X,M),Y=y(-1,j);g+=`<circle cx="${xe}" cy="${Y}" r="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="2"/><circle cx="${xe}" cy="${Y}" r="${8*Math.sqrt(v)}" fill="var(--ink)"/>`+(et?`<text x="0" y="${Y-13}" style="paint-order:stroke;stroke:var(--bg);stroke-width:4px">${esc(m)} ${val}</text>`:`<text x="${xe-16}" y="${Y+5}" text-anchor="end">${esc(m)} ${val}</text>`)});
+  C.forEach((H,l)=>{const S1=R[l+1].map(a=>a.reduce((p,q)=>p+q,0)),m=Math.max(signal?.6:.05,...S1.map(Math.abs)),r0=ray(l);for(let k=0;k<H;k++){const f=Math.abs(S1[k])/m,X1=x(l),Y1=y(l,k),on=neurone&&neurone[0]===l&&neurone[1]===k;g+=`<circle cx="${X1}" cy="${Y1}" r="${r0}" fill="var(--bg)" stroke="var(--ink)" stroke-width="${on?3.5:1.5}"/><circle cx="${X1}" cy="${Y1}" r="${r0*Math.sqrt(f)}" fill="${col(S1[k])}"/><circle data-k="${l}-${k}" cx="${X1}" cy="${Y1}" r="${Math.max(pas(l)/2,6)}" fill="transparent" tabindex="0" role="button" aria-label="Couche ${l+1}, neurone ${k+1}"/>`}});
+  const rv=J.P>.5;g+=`<circle cx="${xs}" cy="${Ht/2}" r="${et?22:30}" fill="${rv?'var(--rose)':'var(--bg)'}" stroke="${rv?'var(--rose)':'var(--ink)'}" stroke-width="2"/><text x="${xs}" y="${Ht/2+5}" text-anchor="middle" style="fill:${rv?'var(--surrose)':'var(--ink)'}">${Math.round(J.P*100)} %</text>`;
+  const s=$('n'),foc=document.activeElement?.dataset?.k;s.setAttribute('height',Ht);s.setAttribute('viewBox',`0 0 ${W} ${Ht}`);s.innerHTML=g;if(foc)s.querySelector(`[data-k="${foc}"]`)?.focus({preventScroll:true});
+  $('neurone').textContent=!nc?'Sans couche cachée, chaque source agit directement sur l’avis.':!neurone?'Touche un neurone pour voir ce qui le fait réagir.':`${nc>1?`Couche ${neurone[0]+1}, neurone`:'Neurone'} ${neurone[1]+1}, réagit surtout à : ${reaction(t,z.p,c.A,c.S,...neurone).map((v,j)=>[noms[j],v]).sort((a,b)=>b[1]-a[1]).slice(0,3).map(a=>a[0]).join(', ')}.`;
+  const actif=t.noms.map((m,j)=>[m,j]).filter(([,j])=>X[j]>.05);$('sans').innerHTML=!signal||!actif.length?'':`<h3>Et sans cette information ?</h3><div class="duel" style="gap:8px;margin-top:8px">${[['Avis complet',J.P],...actif.map(([m,j])=>[`Sans ${lib(m)}`,score(z.p,X.map((x,q)=>q===j?0:x),M,c.A,c.S)])].map(([m,v],q)=>`<div class="l"><span>${esc(m)}</span><span class="barre"><i class="${q?'':'moi'}" style="width:${v*75}%"></i><b>${Math.round(v*100)} %</b></span></div>`).join('')}</div>`}
+function taille(){const t=tache(),z=S.t[t.nom];if(!t.reseau)return;const c=tailles(z.p),q=z.taille,m=q&&Math.max(...q.essais.map(e=>e.erreur));
+  $('taille').innerHTML=`<h3>Taille du réseau : ${direTaille(c)}</h3><p class="doux">${nbPoids(z.p)} poids.${q?'':' Taille de départ, personne ne l’a encore choisie.'}</p>`+(t.auto?'<button id="choix">Laisser le LLM choisir la taille</button>':'<p>Taille fixée dans la configuration.</p>')+
+  (q?`<p style="margin-top:14px">Dernier choix, le ${dit(q.i)} : <b>${direTaille(q.couches)}</b>. ${String(q.couches)===String(q.meilleur)?'C’est aussi la plus petite erreur mesurée.':`La plus petite erreur est celle de « ${direTaille(q.meilleur)} », mais l’écart est dans la marge d’erreur : le LLM garde le plus petit réseau.`}</p><details><summary>Voir les tailles essayées (erreur sur ${q.n} réponses, plus bas = mieux)</summary><div class="duel" style="gap:8px;margin-top:10px">${q.essais.map(e=>`<div class="l"><span>${direTaille(e.couches)}</span><span class="barre"><i class="${String(e.couches)===String(q.couches)?'moi':''}" style="width:${e.erreur/m*50}%"></i><b>${nb(e.erreur)}</b><span class="doux">${e.ecart?`${nb(e.ecart)} de plus, marge ${nb(e.marge)}`:'la plus petite'}</span></span></div>`).join('')}</div></details>`:'')}
+const vu2=(t,j,X,M)=>t.manuel[j]?(X[j]?'oui':'non'):M[j]?nb(X[j]):'inconnu';
+function cas(){const t=tache(),z=S.t[t.nom],p=z.prop.filter(i=>!(i in z.ret)),a=z.r.filter(i=>!(i in z.ret)).reverse(),f=z.r.filter(i=>i in z.ret).reverse();
+  $('cas').innerHTML=(p.length?`<h3>Cas ignorés à vérifier (${p.length})</h3>`+p.slice(0,3).map(i=>carte(t,i,true)).join(''):'')+`<h3>${a.length?`En attente de réponse (${a.length})`:z.r.length?'Tous les réveils ont une réponse':'Aucun réveil pour l’instant'}</h3>`+a.slice(0,4).map(i=>carte(t,i)).join('')+(f.length?`<details><summary>Déjà jugés (${f.length})</summary>${f.slice(0,12).map(i=>carte(t,i)).join('')}</details>`:'');
+  for(const i of['apprendre','ignores'])$(i).hidden=!t.reseau;consignes()}
+const enMots=c=>Object.entries(c.quand).map(([n,[a,b]])=>`${lib(n)} ${a>=.3?'fort':b<=.3?'faible':`de ${nb(a)} à ${nb(b)}`}`).join(', ');
+function consignes(){const t=tache(),z=S.t[t.nom];if(!t.reseau){$('llm').innerHTML='';return}
+  const l=(c,b)=>`<div class="cas"><b>${c.reveil?'Réveiller':'Ne pas réveiller'}</b> quand : ${esc(enMots(c))}.<div class="doux">${esc(c.raison)}</div><div class="cmd">${b}</div></div>`;
+  $('llm').innerHTML=`<h2 style="margin-top:36px">Consignes du LLM</h2><p>Le LLM relit les réponses et propose des consignes. Une consigne acceptée devient des exemples d'entraînement. Ici, il est simulé.</p><button id="demander">Demander une analyse</button>`+z.pro.map((c,k)=>l(c,`<button data-ok="${k}">Accepter</button><button data-non="${k}">Refuser</button>`)).join('')+(z.con.length?`<h3>Acceptées (${z.con.length})</h3>`+z.con.map((c,k)=>l(c,`<button data-ote="${k}">Retirer</button>`)).join(''):'')}
+function reglages(){const t=tache(),z=S.t[t.nom],c=z.cfg;let h='';
+  if(t.reseau){const I=influence(t,z.p,c.A,c.S);h=`<div class="reg"><label for="sens">Sensibilité</label><output id="osens">${nb(c.S)}</output><input type="range" id="sens" min="0" max="1" step="0.05" value="${c.S}"><span class="doux">Déranger moins</span><span class="doux">Rater moins</span></div>`+
+    t.noms.map((m,j)=>t.manuel[j]?`<label class="case"><input type="checkbox" id="m${j}" ${c.val[j]?'checked':''}>${esc(lib(m))}</label>`:'').join('')+'<h3>Importance souhaitée</h3>'+
+    t.noms.map((m,j)=>`<div class="reg"><label for="w${j}">${esc(lib(m))}</label><output id="ow${j}">${nb(c.A[j])}</output><input type="range" id="w${j}" min="0.05" max="1" step="0.05" value="${c.A[j]}"></div>`).join('')+
+    `<h3>Influence réelle dans le réseau</h3><p class="doux">Résultat de tes réglages et de l'entraînement. Se lit, ne se règle pas.</p><div class="duel" style="gap:8px;margin:8px 0 20px">${t.noms.map((m,j)=>`<div class="l"><span>${esc(lib(m))}</span><span class="barre"><i style="width:${I[j]*75}%"></i><b>${Math.round(I[j]*100)} %</b></span></div>`).join('')}</div>`}
+  else h=`<p><b>Règle simple, sans réseau :</b> ${esc(t.config.regle.toutes.map(r=>`${lib(r.entree)} ${r.si} ${r.valeur} pendant ${r.pendant_minutes} minutes`).join(' et '))}.</p>`;
+  const nr=t.recue.filter(x=>x).length;h+=`<div class="reg"><label for="mini">Informations reçues au minimum pour agir</label><output id="omini">${c.minimum} sur ${nr}</output><input type="range" id="mini" min="0" max="${nr}" step="1" value="${c.minimum}"></div>`;
+  if(t.reseau)h+=`<label class="case"><input type="checkbox" id="verif" ${c.verification?'checked':''}>Vérifier les textes avec un modèle plus fin avant de réveiller</label><h3>Versions des poids</h3><div class="cmd">${[{},...z.versions].map((v,k)=>`<button data-ver="${k}" ${k===z.ver?'class="fort" aria-pressed="true"':''}>${k?`${k}. ${dit(v.i,{day:'numeric',month:'short'})}`:'Pré-entraînement'}</button>`).join('')}</div>`;
+  $('reglages').innerHTML=h}
+function duel(){const t=tache(),z=S.t[t.nom],D=$('duel');if(z.chg==null){D.innerHTML=`<p>Les deux sont encore identiques. Change un réglage ou entraîne le réseau, puis lance la lecture : la configuration de départ continuera de tourner en parallèle.</p>`;return}
+  const tot=t.vrai.filter(([a,b])=>a>=z.chg&&b<S.i),vu=r=>tot.filter(([a,b])=>r.some(i=>a<=i&&i<=b)).length,fx=r=>r.filter(i=>i>=z.chg&&!vrai(t,i)).length,A=[vu(z.om.r),fx(z.om.r)],B=[vu(z.r),fx(z.r)],M=Math.max(A[1],B[1],1);
+  const l=(n,v,max,m,s)=>`<div class="l"><span>${n}</span><span class="barre"><i class="${m}" style="width:${max?v/max*70:0}%"></i><b>${s}</b></span></div>`;
+  D.innerHTML=`<p>Depuis le premier changement, le ${dit(z.chg)}, sur les mêmes événements. Le compte utilise la vérité du scénario simulé.</p><div class="duel"><div><h3>Vrais cas vus</h3>${l('Configuration de départ',A[0],tot.length,'',`${A[0]} sur ${tot.length}`)}${l('Tes réglages',B[0],tot.length,'moi',`${B[0]} sur ${tot.length}`)}</div><div><h3>Réveils inutiles</h3>${l('Configuration de départ',A[1],M,'',A[1])}${l('Tes réglages',B[1],M,'moi',B[1])}</div></div>`}
+function sources(){const i=S.i-1;$('sources').innerHTML=SRC.map(s=>{const v=s.valeurs.filter(x=>x[0]<=i).at(-1),x=FLUX.textes.filter(x=>x[1]===s.nom&&x[0]<=i).at(-1),p=s.panne&&s.panne[0]<=i&&i<=s.panne[1];
+  const d=x?`« ${esc(x[2])} », ${dit(x[0])}`:!v?'Rien reçu':s.connecteur==='ping'?(v[1]?'Répond':'Ne répond pas'):s.connecteur==='azure_monitor'?`${Math.round(v[1])} ms`:`${v[1]} commandes sur 7 jours`;
+  return`<tr><td data-l="Source"><b>${esc(lib(s.nom))}</b></td><td data-l="Connecteur">${esc(s.connecteur)}, toutes les ${s.minutes<60?s.minutes+' min':s.minutes/60+' h'}</td><td data-l="Dernière info">${d}</td><td data-l="État">${p?'<span class="panne">En panne</span>':'Reçue'}</td><td data-l="Écoutée par">${T.filter(t=>t.noms.includes(s.nom)).map(t=>esc(lib(t.nom))).join(', ')}</td></tr>`}).join('')}
+function onglets(){$('taches').innerHTML=T.map(t=>{const z=S.t[t.nom],e=z.e.at(-1),chaud=e===4||e===2;return`<button data-t="${t.nom}" aria-pressed="${t.nom===S.choix}">${esc(lib(t.nom))}<small class="${chaud?'reveille':''}">${chaud?'Réveillé':e===1?'Pas assez d’informations':e===3?'Rejeté à la vérification':'Dort'}</small><small>${z.r.length} réveil${z.r.length>1?'s':''}</small></button>`}).join('')}
+function vif(){const t=tache();$('date').textContent=dit(Math.max(S.i-1,0),{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})+(S.i>=N?' (fin du flux)':'');$('besoin').innerHTML=`<b>${esc(t.config.besoin)}</b> <span class="doux">${t.reseau?'Décision par réseau':'Décision par règle'}, puis ${lib(t.config.reveil)}.</span>`;onglets();dessiner();reseau();sources();duel()}
+function tout(){vif();cas();reglages();taille();$('auto').checked=S.auto;$('lire').textContent=minuteur?'Pause':'Lire';$('lire').disabled=$('suivant').disabled=S.i>=N}
+function pause(){clearInterval(minuteur);minuteur=null;garder();tout()}
+const change=f=>{const z=S.t[S.choix];f(z,tache());z.chg??=S.i;garder();tout()};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!S)return;if(occupe&&b.id!=='lire')return;const t=tache(),z=S.t[t.nom],d=b.dataset;
+  if(d.t){S.choix=d.t;$('msg').textContent='';garder();tout()}
+  else if(d.vu){S.vu=+d.vu;$('vue').value='signal';dessiner();reseau();$('dedans').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+  else if(b.id==='present'){S.vu=null;dessiner();reseau()}
+  else if(d.i){z.ret[d.i]=d.v==='1';garder();cas();dessiner()}
+  else if(d.ver)change((z,t)=>{const v=+d.ver;z.ver=v;z.p=v?z.versions[v-1].p:neuf(t);z.p0=v?z.versions[v-1].p0:neuf(t)});
+  else if(b.id==='demander'){z.pro=proposer(t);$('msg').textContent='';consignes();if(!z.pro.length)$('demander').insertAdjacentHTML('afterend',`<p style="margin-top:8px">Rien à proposer : il faut au moins deux erreurs qui se ressemblent parmi les ${cles(z).length} réponses.</p>`)}
+  else if(d.ok){z.con.push(...z.pro.splice(+d.ok,1));$('msg').textContent='Consigne acceptée. Entraîne le réseau pour l’appliquer.';garder();consignes()}
+  else if(d.non){z.pro.splice(+d.non,1);garder();consignes()}
+  else if(d.ote){z.con.splice(+d.ote,1);$('msg').textContent='Consigne retirée. Entraîne le réseau pour en tenir compte.';garder();consignes()}
+  else if(b.id==='lire'){if(minuteur)return pause();S.vu=null;let k=0;const tour=async()=>{if(occupe)return;let r=false,w=false;for(let j=0;j<+$('vitesse').value&&S.i<N;j++){r=avancer()||r;if(due()){w=true;break}}if(w)await pendant(semaine);vif();if(r||w)cas();if(w){reglages();taille()}if(S.i>=N&&minuteur)pause()};minuteur=setInterval(tour,83);tout()}
+  else if(b.id==='suivant'){S.vu=null;pendant(async()=>{const n=z.r.length;while(S.i<N&&z.r.length===n){avancer();if(due())await semaine()}}).then(()=>pause())}
+  else if(b.id==='apprendre'){$('msg').textContent='Entraînement en cours…';pendant(()=>ajuster(t)).then(m=>{$('msg').textContent=m;garder();tout()})}
+  else if(b.id==='choix'){const d=x=>{b.textContent=x};d('Le LLM compare…');pendant(()=>choisir(t,d)).then(m=>{garder();tout();$('choix').insertAdjacentHTML('afterend',`<p role="status" style="margin:8px 0 0"><b>${esc(m)}</b></p>`)})}
+  else if(b.id==='ignores'){z.prop=ignores(t,10);$('msg').textContent=z.prop.length?'':'Aucun cas ignoré à proposer.';cas()}
+  else if(b.id==='zero'){if(minuteur)pause();S=depart();debuter();$('msg').textContent='';garder();tout()}});
+document.addEventListener('input',e=>{const i=e.target.id,x=+e.target.value;if(/^w\d$/.test(i)||i==='sens')$('o'+i).textContent=nb(x);if(i==='mini')$('omini').textContent=`${x} sur ${tache().recue.filter(x=>x).length}`});
+document.addEventListener('change',e=>{if(!S)return;const i=e.target.id,x=+e.target.value;
+  if(/^w\d$/.test(i))change(z=>{z.cfg.A[+i[1]]=x});else if(i==='sens')change(z=>{z.cfg.S=x});else if(/^m\d$/.test(i))change(z=>{z.cfg.val[+i[1]]=e.target.checked?1:0});
+  else if(i==='mini')change(z=>{z.cfg.minimum=x});else if(i==='verif')change(z=>{z.cfg.verification=e.target.checked});
+  else if(i==='auto'){S.auto=e.target.checked;garder()}else if(i==='verite'||i==='fenetre')dessiner();else if(i==='vue')reseau();
+  if($(i))$(i).focus({preventScroll:true})});
+$('n').addEventListener('click',e=>{const k=e.target.dataset.k;const a=k?.split('-').map(Number);neurone=!a||String(neurone)===String(a)?null:a;reseau()});
+$('n').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.dataset.k){e.preventDefault();const a=e.target.dataset.k.split('-').map(Number);neurone=String(neurone)===String(a)?null:a;reseau()}});
+const debuter=()=>{while(S.i<9*144)avancer()};
+fetch('donnees.json').then(r=>{if(!r.ok)throw Error(r.status);return r.json()}).then(D=>{FLUX=D.find(x=>x.genre==='flux');N=FLUX.pas;SRC=D.filter(x=>x.genre==='source');T=D.filter(x=>x.genre==='tache').map(preparer).sort((a,b)=>b.noms.length-a.noms.length);for(const t of T)if(t.reseau)t.p0=neuf(t);
+  let g=null;try{g=JSON.parse(localStorage.getItem(CLE))}catch{}
+  const go=d=>{S=d?.t?d:g?.t&&T.every(t=>g.t[t.nom])?g:depart();if(!S.i)debuter();tout();const ro=new ResizeObserver(()=>{dessiner();reseau()});ro.observe($('frise'))};
+  const h=window.claude?.hot;h?.snapshot?.(()=>S);h?.ready?h.ready(go):go(h?.data)}).catch(e=>{$('date').textContent='Le flux n’a pas pu être chargé. Recharge la page.';console.error(e)});
+}</script></body></html>

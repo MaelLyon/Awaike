@@ -1,0 +1,10 @@
+tache: serveur_injoignable
+besoin: "Si le serveur ne répond plus depuis 20 minutes, lance le workflow de redémarrage."
+entrees:
+  ping_serveur: {type: metrique, normal: 1, alerte: 0, fraicheur_minutes: 15}
+minimum_informations: 1
+decision: regle                # simple oui/non, sans réseau
+regle: {toutes: [{entree: ping_serveur, si: "==", valeur: 0, pendant_minutes: 20}]}
+verification: non
+reveil: workflow_n8n           # adresse du webhook dans la variable VEILLE_N8N_URL ; validation humaine à placer dans n8n
+repos_minutes: 60

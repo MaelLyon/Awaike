@@ -1,0 +1,66 @@
+e5, 750 pas : 5 entraînements x 8 tirages (± = écart-type entre tirages, détecteur moyenné sur ses graines)
+  cible 70% : réellement atteinte par le détecteur 40/40 fois (moyenne 70.4%), par les règles 8/8 (moyenne 70.7%)
+  70% vus : détecteur    287 ±   42 (étendue par entraînement 260-294) | règles    461 ±   97 | écart -174 ± 30 (err. type) | détecteur meilleur dans 40/40 cas, 8/8 tirages
+  cible 80% : réellement atteinte par le détecteur 40/40 fois (moyenne 80.3%), par les règles 8/8 (moyenne 80.2%)
+  80% vus : détecteur    494 ±   55 (étendue par entraînement 466-534) | règles    655 ±  131 | écart -161 ± 30 (err. type) | détecteur meilleur dans 40/40 cas, 8/8 tirages
+  cible 90% : réellement atteinte par le détecteur 34/40 fois (moyenne 89.9%), par les règles 1/8 (moyenne 87.1%)
+  90% vus : détecteur   1054 ±  210 (étendue par entraînement 1001-1099) | règles    964 ±   54 | écart +90 ± 68 (err. type) | détecteur meilleur dans 16/40 cas, 4/8 tirages
+  cible 95% : réellement atteinte par le détecteur 0/40 fois (moyenne 91.7%), par les règles 0/8 (moyenne 87.2%)
+  95% vus : détecteur   1398 ±    7 (étendue par entraînement 1356-1452) | règles    979 ±   23 | écart +419 ± 7 (err. type) | détecteur meilleur dans 0/40 cas, 0/8 tirages
+  seuil transféré : détecteur 88.6% vus (de 81% à 94%), 999 inutiles/mois (de 411 à 1448)
+                    règles    87.2% vus (de 81% à 90%), 1143 inutiles/mois (de 756 à 1786)
+    client_a_risque    détecteur 90.1% vus (de 70% à 98%), 42 inutiles/mois (de 4 à 104)
+                       règles    90.3% vus (de 81% à 94%), 62 inutiles/mois (de 7 à 156)
+    equipe_epuisee     détecteur 90.1% vus (de 76% à 98%), 242 inutiles/mois (de 44 à 394)
+                       règles    90.8% vus (de 87% à 95%), 372 inutiles/mois (de 360 à 395)
+    intrusion          détecteur 80.3% vus (de 70% à 89%), 249 inutiles/mois (de 33 à 405)
+                       règles    72.1% vus (de 60% à 80%), 190 inutiles/mois (de 26 à 488)
+    opportunite_vente  détecteur 93.5% vus (de 89% à 96%), 439 inutiles/mois (de 319 à 495)
+                       règles    91.4% vus (de 87% à 94%), 343 inutiles/mois (de 289 à 403)
+    rupture_appro      détecteur 84.6% vus (de 72% à 96%), 97 inutiles/mois (de 22 à 190)
+                       règles    86.6% vus (de 83% à 93%), 189 inutiles/mois (de 75 à 405)
+
+e5, 3000 pas : 3 entraînements x 8 tirages (± = écart-type entre tirages, détecteur moyenné sur ses graines)
+  cible 70% : réellement atteinte par le détecteur 24/24 fois (moyenne 70.3%), par les règles 8/8 (moyenne 70.7%)
+  70% vus : détecteur    297 ±   47 (étendue par entraînement 288-314) | règles    461 ±   97 | écart -164 ± 30 (err. type) | détecteur meilleur dans 24/24 cas, 8/8 tirages
+  cible 80% : réellement atteinte par le détecteur 24/24 fois (moyenne 80.3%), par les règles 8/8 (moyenne 80.2%)
+  80% vus : détecteur    470 ±   66 (étendue par entraînement 467-473) | règles    655 ±  131 | écart -185 ± 28 (err. type) | détecteur meilleur dans 24/24 cas, 8/8 tirages
+  cible 90% : réellement atteinte par le détecteur 20/24 fois (moyenne 90.0%), par les règles 1/8 (moyenne 87.1%)
+  90% vus : détecteur    955 ±  195 (étendue par entraînement 922-983) | règles    964 ±   54 | écart -9 ± 59 (err. type) | détecteur meilleur dans 13/24 cas, 6/8 tirages
+  cible 95% : réellement atteinte par le détecteur 2/24 fois (moyenne 91.8%), par les règles 0/8 (moyenne 87.2%)
+  95% vus : détecteur   1216 ±   37 (étendue par entraînement 1198-1244) | règles    979 ±   23 | écart +236 ± 13 (err. type) | détecteur meilleur dans 0/24 cas, 0/8 tirages
+  seuil transféré : détecteur 88.6% vus (de 81% à 94%), 1008 inutiles/mois (de 393 à 1717)
+                    règles    87.2% vus (de 81% à 90%), 1143 inutiles/mois (de 756 à 1786)
+    client_a_risque    détecteur 91.3% vus (de 77% à 98%), 30 inutiles/mois (de 4 à 130)
+                       règles    90.3% vus (de 81% à 94%), 62 inutiles/mois (de 7 à 156)
+    equipe_epuisee     détecteur 85.4% vus (de 64% à 97%), 170 inutiles/mois (de 15 à 384)
+                       règles    90.8% vus (de 87% à 95%), 372 inutiles/mois (de 360 à 395)
+    intrusion          détecteur 81.6% vus (de 72% à 91%), 252 inutiles/mois (de 49 à 461)
+                       règles    72.1% vus (de 60% à 80%), 190 inutiles/mois (de 26 à 488)
+    opportunite_vente  détecteur 93.2% vus (de 88% à 96%), 399 inutiles/mois (de 303 à 446)
+                       règles    91.4% vus (de 87% à 94%), 343 inutiles/mois (de 289 à 403)
+    rupture_appro      détecteur 90.0% vus (de 80% à 100%), 199 inutiles/mois (de 39 à 398)
+                       règles    86.6% vus (de 83% à 93%), 189 inutiles/mois (de 75 à 405)
+
+mots, 750 pas : 5 entraînements x 8 tirages (± = écart-type entre tirages, détecteur moyenné sur ses graines)
+  cible 70% : réellement atteinte par le détecteur 40/40 fois (moyenne 70.4%), par les règles 8/8 (moyenne 71.1%)
+  70% vus : détecteur    334 ±   44 (étendue par entraînement 322-342) | règles    562 ±   99 | écart -227 ± 35 (err. type) | détecteur meilleur dans 40/40 cas, 8/8 tirages
+  cible 80% : réellement atteinte par le détecteur 40/40 fois (moyenne 80.3%), par les règles 8/8 (moyenne 80.5%)
+  80% vus : détecteur    597 ±   73 (étendue par entraînement 584-610) | règles    789 ±  154 | écart -192 ± 48 (err. type) | détecteur meilleur dans 38/40 cas, 8/8 tirages
+  cible 90% : réellement atteinte par le détecteur 6/40 fois (moyenne 88.6%), par les règles 1/8 (moyenne 84.8%)
+  90% vus : détecteur   1214 ±   69 (étendue par entraînement 1203-1241) | règles    998 ±   27 | écart +216 ± 27 (err. type) | détecteur meilleur dans 0/40 cas, 0/8 tirages
+  cible 95% : réellement atteinte par le détecteur 0/40 fois (moyenne 88.7%), par les règles 0/8 (moyenne 84.8%)
+  95% vus : détecteur   1241 ±    3 (étendue par entraînement 1225-1287) | règles    998 ±   27 | écart +243 ± 9 (err. type) | détecteur meilleur dans 0/40 cas, 0/8 tirages
+  seuil transféré : détecteur 89.3% vus (de 86% à 92%), 1599 inutiles/mois (de 870 à 2055)
+                    règles    88.7% vus (de 85% à 93%), 1533 inutiles/mois (de 1260 à 1870)
+    client_a_risque    détecteur 93.7% vus (de 87% à 98%), 290 inutiles/mois (de 31 à 454)
+                       règles    90.7% vus (de 87% à 94%), 105 inutiles/mois (de 13 à 157)
+    equipe_epuisee     détecteur 92.1% vus (de 88% à 96%), 456 inutiles/mois (de 395 à 491)
+                       règles    90.6% vus (de 86% à 97%), 394 inutiles/mois (de 385 à 406)
+    intrusion          détecteur 78.3% vus (de 70% à 84%), 337 inutiles/mois (de 43 à 546)
+                       règles    71.7% vus (de 58% à 80%), 287 inutiles/mois (de 152 à 496)
+    opportunite_vente  détecteur 92.6% vus (de 87% à 95%), 450 inutiles/mois (de 368 à 495)
+                       règles    92.6% vus (de 90% à 96%), 381 inutiles/mois (de 373 à 396)
+    rupture_appro      détecteur 87.8% vus (de 72% à 93%), 199 inutiles/mois (de 43 à 364)
+                       règles    90.7% vus (de 85% à 98%), 370 inutiles/mois (de 315 à 435)
+

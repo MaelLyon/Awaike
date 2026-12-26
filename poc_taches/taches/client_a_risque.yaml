@@ -1,0 +1,11 @@
+tache: client_a_risque
+besoin: "Préviens-moi si le client Dupont risque de nous quitter."
+entrees:
+  mails_client:  {type: texte, cherche: ["Le client est mécontent", "Le client veut partir"], importance: 0.7, memoire_minutes: 10080}
+  commandes_sap: {type: metrique, normal: 10, alerte: 4, importance: 0.7, fraicheur_minutes: 2880}
+minimum_informations: 2
+decision: reseau
+sensibilite: 0.1               # il faut les deux indices
+verification: oui
+reveil: agent_llm
+repos_minutes: 10080
