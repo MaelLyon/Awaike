@@ -29,6 +29,31 @@ def dit(p, auteur, texte, t=1, **k):
     return p.evenement({"type": "message", "auteur": auteur, "texte": texte, "quand": t, **k})
 
 
+# le réseau reste juste quel que soit le nombre de signaux
+import numpy as np
+
+origine = dict(moteur.SIGNAUX)
+for n in (9, 20, 44, 80):
+    moteur.SIGNAUX.update({f"autre_{i}": (0.5, "baisse" if i % 9 == 0 else "hausse", f"autre signal {i}") for i in range(n - 9)})
+    r, A = moteur.ReseauDebat(), [[v[0] for v in moteur.SIGNAUX.values()]]
+    X = np.zeros((1, n))
+    calme = r.envies(X, A, [0.5])[0]
+    X[0, moteur.NOMS.index("accuse")] = 1
+    accuse = r.envies(X, A, [0.5])[0]
+    X[0, moteur.NOMS.index("vient_de_parler")] = 1
+    freine = r.envies(X, A, [0.5])[0]
+    assert calme < 0.15 and accuse > 0.65 and freine < 0.2, (n, calme, accuse, freine)
+    g = np.random.default_rng(0)                          # et il le reste après un entraînement
+    Xr = np.where(g.random((60, n)) < min(0.3, 3 / n), g.random((60, n)), 0)
+    Xr[:, moteur.NOMS.index("accuse")] = np.arange(60) % 2
+    r.apprendre(Xr, A * 60, [0.5] * 60, np.arange(60) % 2)
+    X[:] = 0
+    calme = r.envies(X, A, [0.5])[0]
+    X[0, moteur.NOMS.index("accuse")] = 1
+    assert calme < 0.2 and r.envies(X, A, [0.5])[0] > 0.6, (n, calme)
+    moteur.SIGNAUX.clear()
+    moteur.SIGNAUX.update(origine)
+
 # lecture de secours
 N = ["Marc", "Léa", "Jean", "Jean-Paul"]
 assert lire("Marc est louche. Lea, tu en penses quoi ?", N) == {"Marc": "accuse", "Léa": "question"}
@@ -181,7 +206,9 @@ assert [x["n"] for x in v.appel("GET", f"/parties/{id}/suivi?depuis=3")["histori
 v.appel("POST", f"/parties/{id}/joueurs", {"nom": "Marc", "sensibilite": 0.1})
 assert v.appel("GET", f"/parties/{id}/suivi")["joueurs"][1]["sensibilite"] == 0.1
 v.finir(id)
-assert v.appel("GET", f"/parties/{id}/suivi")["finie"] and len(v.appel("GET", "/reseau")["p"]["U"][0]) == 37
+n = v.appel("GET", "/reseau")          # suffit à dessiner le réseau sans aucune partie
+assert len(n["signaux"]) == len(n["signe"]) == len(n["importances"]) == len(moteur.NOMS) and len(n["p"]["U"][0]) == 4 * len(moteur.NOMS) + 1
+assert v.appel("GET", f"/parties/{id}/suivi")["finie"]
 # sans jeton : seule cette machine, et aucune autre page web, peut lire ou piloter le service
 libre = serveur.lancer(port=0)
 threading.Thread(target=libre.serve_forever, daemon=True).start()

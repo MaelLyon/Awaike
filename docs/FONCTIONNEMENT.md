@@ -26,6 +26,12 @@ flowchart LR
 | `fin_proche` : le débat se termine bientôt | 0,30 |
 | `vient_de_parler` : **freine** | 0,90 |
 
+### Ajouter des signaux
+
+Compléter `SIGNAUX` et `Partie.signaux()` dans `debat/moteur.py`. Le réseau et le tableau de bord s'adaptent à leur nombre (vérifié de 9 à 80). Contrôle rapide : dans le tableau de bord, « Tout remettre à zéro » doit donner une envie proche de 0 %.
+
+Changer la liste rend les anciens retours et les anciennes versions du réseau inutilisables : déplacer `debat/donnees/` avant de relancer.
+
 ## Le réseau
 
 Une couche de 16 neurones, commune à tous les joueurs. La personnalité est une **entrée**, pas un poids : la changer ne demande aucun entraînement. Les poids viennent d'un pré-entraînement sur des situations tirées au hasard, puis des retours. Un joueur est candidat au-dessus de 50 %.

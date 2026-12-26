@@ -13,7 +13,7 @@ JSON en UTF-8, 256 Ko au maximum par requête. Si `VEILLE_JETON` est défini, aj
 | `GET /parties` | | `{parties: [{partie, finie, joueurs, evenements}]}` |
 | `GET /parties/{partie}/suivi?depuis=N` | | état et événements après le numéro N, **secrets compris** |
 | `POST /parties/{partie}/joueurs` | `{nom, sensibilite}` | `{ok}` : change la sensibilité en cours de partie |
-| `GET /reseau` | | version, retours et poids du réseau |
+| `GET /reseau` | | version, retours, poids, et pour chaque signal : phrase, sens, importance par défaut |
 | `POST /apprendre` | | `{appris, version, raison?}` |
 | `POST /version` | `{version}` | `{version}` (0 = réseau de départ) |
 

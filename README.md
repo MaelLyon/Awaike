@@ -42,6 +42,8 @@ Pour le voir vivre sans aucune application, avec de faux joueurs :
 
 Puis ouvrir http://127.0.0.1:8787 : envie de parler de chaque joueur, débat en direct avec la raison de chaque prise de parole, appels au LLM, réveils inutiles, réseau de neurones, sensibilité et entraînement.
 
+Sans partie en cours, la page montre quand même le réseau, un curseur par signal pour essayer, et l'entraînement. La partie suivante s'affiche toute seule.
+
 ## Tests
 
 ```bash

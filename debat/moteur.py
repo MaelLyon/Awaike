@@ -50,14 +50,21 @@ class ReseauDebat(veille.Reseau):
 
     def _tirage(s, g, N):
         """Pré-entraînement : un seul signal fort suffit pour vouloir parler (dans poc_taches, il en faut plusieurs)."""
-        X = np.where(g.random((N, s.n)) < 0.7, 0, g.random((N, s.n)))
-        X[g.random((N, s.n)) < 0.08] = 1
+        k = min(1, 9 / s.n)                 # autant de signaux actifs à la fois quel que soit leur nombre : sinon le réseau ne voit jamais de situation calme
+        X = np.where(g.random((N, s.n)) < 1 - 0.3 * k, 0, g.random((N, s.n)))
+        X[g.random((N, s.n)) < 0.08 * k] = 1
         M, A, S = np.ones((N, s.n)), g.uniform(0.05, 1, (N, s.n)), g.random(N)
         hausse = s.signe > 0
         r = 1 - np.prod(1 - (X * A)[:, hausse], 1)
         for j in np.flatnonzero(~hausse):
             r = r * (1 - X[:, j] * np.minimum(1, 1.1 * A[:, j]))
         return X, M, A, S, 1 / (1 + np.exp(-12 * (r - (0.8 - 0.6 * S))))
+
+    @staticmethod
+    def _descente(p, Z, Y, q, pas, lr, lots=None):
+        """Pas plus petits au-delà de 9 signaux : sinon les neurones se figent et l'envie devient la même pour tous."""
+        entrees = (p["U0"] if "U0" in p else p["V"]).shape[0]
+        return veille.Reseau._descente(p, Z, Y, q, pas, lr * min(1, 37 / entrees), lots)
 
     def envies(s, X, A, S):
         return s._avant(s.p, s.entree(X, np.ones_like(X), A, S))[1]
@@ -98,7 +105,7 @@ class Cerveau:
         """Le réseau et ses versions, pour le tableau de bord."""
         p, n = s.reseau.p, len(s.reseau.couches)
         oui = sum(r["Y"] for r in s.retours)
-        return {"version": s.version, "versions": [0, *s.versions()], "oui": oui, "non": len(s.retours) - oui, "minimum": s.MINIMUM, "signaux": {k: v[2] for k, v in SIGNAUX.items()}, "signe": s.reseau.signe.tolist(),
+        return {"version": s.version, "versions": [0, *s.versions()], "oui": oui, "non": len(s.retours) - oui, "minimum": s.MINIMUM, "signaux": {k: v[2] for k, v in SIGNAUX.items()}, "importances": [v[0] for v in SIGNAUX.values()], "signe": s.reseau.signe.tolist(),
                 "p": {"U": [p[f"U{i}"].tolist() for i in range(n)], "u": [p[f"u{i}"].tolist() for i in range(n)], "V": p["V"].tolist(), "v": float(p["v"])}}
 
     def retour(s, X, A, S, voulait):
