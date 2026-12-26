@@ -46,7 +46,7 @@ Chacun accepte `importance` (0 à 1) et `effet` : `hausse` ou `baisse` pour ce q
 Une `metrique` peut surveiller autre chose que sa valeur, avec `mesure` :
 
 - `variation` : l'écart avec la valeur d'il y a `sur_minutes` (60 par défaut), entre `normal` et `alerte`.
-- `inhabituel` : l'écart avec les 7 derniers jours. Rien à régler, mais il faut 20 valeurs avant le premier avis. Ne tient pas compte de l'heure ni du jour : une nuit calme peut paraître inhabituelle.
+- `inhabituel` : l'écart avec les 7 derniers jours. Rien à régler, mais il faut 20 valeurs avant le premier avis. Ne tient pas compte de l'heure : en simulation, des pics ×4 sont tous vus sur une valeur stable, mais un sur deux seulement si elle triple entre la nuit et le jour.
 
 `mots` ne comprend pas le sens : « lent » trouve aussi « le problème de lenteur est réglé ». Les réponses « inutile » limitent l'effet de ces erreurs.
 
