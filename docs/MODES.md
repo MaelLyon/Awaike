@@ -23,7 +23,7 @@ python3 -m venv .venv && .venv/bin/pip install .
 .venv/bin/awaike local
 ```
 
-Service et tableau de bord sur http://127.0.0.1:8787, joignables depuis cette machine seulement. Les données vont dans `./awaike_donnees` (`--dossier` pour changer). Créer une veille dans la page, puis suivre son onglet « Brancher ».
+Service et tableau de bord sur http://127.0.0.1:8787, joignables depuis cette machine seulement. Les données vont dans `./awaike_donnees` (`--dossier` pour changer). Créer une veille dans la page, puis la brancher dans son onglet « Connexions ».
 
 `--demo` lance la démonstration. `python debat/serveur.py` fait la même chose sans installation, avec les données dans `debat/donnees`.
 
@@ -48,6 +48,7 @@ awaike.fermer()
 ```
 
 - `veille.regler(sensibilite=0.7, importances={"latence": 0.9}, valeurs={"maintenance": 1})`, `veille.etat()`, `veille.supprimer()`.
+- `veille.brancher("stock", ma_fonction, toutes_les_minutes=10)`, `veille.rejouer(sensibilite=0.3)`, `veille.pause()`.
 - `awaike.tableau()` ouvre le tableau de bord du programme et rend son adresse.
 - Une demande incorrecte lève `awaike.Refus`.
 - Module débats : `awaike.creer_partie(agents)`, puis `partie.debattre(faire_parler)` ou `await partie.debattre_async(faire_parler)`.

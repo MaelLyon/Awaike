@@ -15,7 +15,11 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
 | `POST /veilles/{nom}/donnees` | `{valeurs: {latence: 840, tickets: "…"}}` | `{evaluation, reveil}` ; `reveil` vaut `null` s'il n'y a rien à faire |
 | `GET /veilles/{nom}/reveils?apres=N` | | `{reveils}` dont le numéro dépasse N, 50 derniers au plus |
 | `POST /veilles/{nom}/retours` | `{id, utile, auteur?}` | `{ok, appris}` ; `id` : numéro d'un réveil ou d'une évaluation. `auteur` : `responsable` (l'emporte) ou `llm` |
-| `POST /veilles/{nom}/reglages` | `{sensibilite?, importances?, valeurs?}` | `{ok}` |
+| `POST /veilles/{nom}/reglages` | `{sensibilite?, repos_minutes?, pause?, importances?, valeurs?}` | `{ok}` |
+| `POST /veilles/{nom}/rejouer` | mêmes champs | `{evaluations, reveils_avant, reveils_apres, vrais, vrais_gardes, inutiles, inutiles_evites}` ; ne modifie rien |
+| `POST /essayer-source` | `{type, source, veille?}` | `{valeurs}` |
+| `POST /essayer-sortie` | `{sortie, veille?}` | `{ok}` ; refusé pour `claude`, payant |
+| `POST /entrees/{adresse signée}?entree=&chemin=` | données d'un autre outil | `{ok, reveil}` ; sans clé, l'adresse suffit |
 | `POST /veilles/{nom}/consignes` | `{quand, reveil, raison}` | `{ok, version}` |
 | `POST /veilles/{nom}/apprendre` | | `{appris, version}` |
 | `POST /veilles/{nom}/version` | `{version}` | `{version}` (0 = réseau de départ) |
@@ -31,11 +35,12 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
   "reveil": 9,
   "score": 0.99,
   "indices": {"ping": 1.0, "latence": 1.0, "tickets": 1.0, "maintenance": 0.0},
+  "pourquoi": [{"entree": "latence", "sans": 0.41}],
   "derniers": {"latence": [170, 180, 850], "tickets": ["Le site est très lent"]}
 }
 ```
 
-`etat` d'une évaluation : `dort`, `réveil`, `déjà signalé`, `pas assez d'informations`, `rejeté à la vérification`.
+`etat` d'une évaluation : `dort`, `réveil`, `déjà signalé`, `en pause`, `pas assez d'informations`, `rejeté à la vérification`.
 
 # Module débats
 

@@ -4,6 +4,8 @@ services:
     build: { context: .., dockerfile: deploiement/Dockerfile }
     restart: unless-stopped
     volumes: ["donnees:/donnees"]
+    environment:
+      AWAIKE_ADRESSE: https://${DOMAINE}               # liens « utile / inutile » et adresses de réception
     # aucun port publié : seul Caddy y accède
   caddy:
     image: caddy:2

@@ -24,8 +24,9 @@ Dans le tableau de bord (« Nouvelle veille », avec des modèles), dans le code
 | `minimum_informations` | nombre de sources qui doivent avoir donné des nouvelles ; en dessous, rien ne se passe |
 | `decision` | `reseau`, ou `regle` pour un simple oui / non |
 | `sensibilite` | 0 = déranger moins, 1 = rater moins |
-| `reveil` | `application` ou `webhook` |
-| `webhook` | adresse appelée à chaque réveil (n8n, agent…) |
+| `sorties` | qui prévenir : webhook, Slack, e-mail… voir [CONNECTEURS.md](CONNECTEURS.md) |
+| `reveil` | `application`, ou `webhook` avec une adresse `webhook` : écriture courte d'une seule sortie |
+| `pause` | `true` : les sources ne sont plus lues, personne n'est prévenu |
 | `repos_minutes` | silence après un réveil, 60 par défaut |
 | `couches` | `auto`, ou par exemple `[16, 8]` |
 | `fuseau` | pour les heures, `Europe/Paris` par défaut |
@@ -42,6 +43,11 @@ Dans le tableau de bord (« Nouvelle veille », avec des modèles), dans le code
 
 Chacun accepte `importance` (0 à 1) et `effet` : `hausse` ou `baisse` pour ce qui retient. `alerte` peut être plus petite que `normal`.
 
+Une `metrique` peut surveiller autre chose que sa valeur, avec `mesure` :
+
+- `variation` : l'écart avec la valeur d'il y a `sur_minutes` (60 par défaut), entre `normal` et `alerte`.
+- `inhabituel` : l'écart avec les 7 derniers jours. Rien à régler, mais il faut 20 valeurs avant le premier avis. Ne tient pas compte de l'heure ni du jour : une nuit calme peut paraître inhabituelle.
+
 `mots` ne comprend pas le sens : « lent » trouve aussi « le problème de lenteur est réglé ». Les réponses « inutile » limitent l'effet de ces erreurs.
 
 ### Règle
@@ -53,17 +59,19 @@ regle: {toutes: [{entree: ping, si: "==", valeur: 0, pendant_minutes: 20}]}    #
 
 ## Alimenter
 
-`POST /veilles/{nom}/donnees` à chaque nouveauté. L'avis est recalculé aussitôt, et une fois par minute sans nouvelles : le silence d'une source ou l'heure peuvent aussi compter.
+Awaike lit lui-même un site, une API, un flux RSS, une boîte mail ou un fichier : voir [CONNECTEURS.md](CONNECTEURS.md). Sinon, `POST /veilles/{nom}/donnees` à chaque nouveauté. L'avis est recalculé aussitôt, et une fois par minute sans nouvelles : le silence d'une source ou l'heure peuvent aussi compter.
 
 ## Être réveillé
 
 - **`application`** : le réveil est dans la réponse à l'envoi de données. S'il peut arriver sans envoi, demander aussi `GET /veilles/{nom}/reveils?apres=N`.
-- **`webhook`** : Awaike appelle l'adresse, trois fois au plus. En SaaS, seules les adresses `https` publiques sont acceptées.
+- **`sorties`** : Awaike prévient chaque destination, trois essais au plus.
 - **Dans le code** : la fonction `au_reveil`.
 
 Un réveil contient le besoin, les indices et les trois dernières données de chaque source : de quoi écrire le prompt de l'agent.
 
-Awaike **n'appelle aucun LLM lui-même** : c'est ton agent qui le fait, avec tes clés.
+`pourquoi` explique le réveil : pour chaque indice qui compte, le score qu'on aurait eu sans lui.
+
+Awaike n'appelle aucun LLM, sauf si tu ajoutes la sortie `claude`, payante.
 
 ## Apprendre
 
@@ -73,12 +81,12 @@ Les réveils ne montrent que les fausses alertes. Pour découvrir les **besoins 
 
 Un LLM peut aussi corriger le réseau par une consigne vérifiée : `POST /veilles/{nom}/consignes`, `{"quand": {"tickets": [0.5, 1], "latence": [0, 0.3]}, "reveil": false, "raison": "plaintes isolées"}`.
 
-Les réglages (importance, sensibilité, valeur) sont des entrées du réseau, jamais ses poids : les changer ne demande aucun entraînement et n'efface rien.
+Les réglages (importance, sensibilité, valeur) sont des entrées du réseau, jamais ses poids : les changer ne demande aucun entraînement et n'efface rien. Avant de les appliquer, le tableau de bord rejoue les dernières évaluations et montre ce qui aurait changé (`POST /veilles/{nom}/rejouer`).
 
 ## Limites
 
 - 12 indices et 50 veilles par client.
 - Changer la liste des indices demande une nouvelle veille.
-- Au redémarrage, configurations, réponses, réveils et versions sont conservés ; les dernières données reçues, non : la veille attend les suivantes.
+- Au redémarrage, tout est conservé. Après un arrêt brutal, les 30 dernières secondes de données peuvent manquer.
 - Une veille supprimée est mise de côté dans `veilles_supprimees/`, pas effacée.
-- Testé avec des sources simulées seulement.
+- L'apprentissage n'a été mesuré que sur des données simulées. Mail, Slack, Discord, Telegram, ntfy, e-mail et Claude n'ont été testés que face à de faux serveurs.

@@ -1,5 +1,5 @@
 """python debat/test_branchements.py : sources, sorties, adresses signées et nouvelles fonctions, face à de faux serveurs locaux. Rien ne sort de la machine."""
-import datetime as dt, email.message, http.client, json, os, socket, ssl, subprocess, sys, tempfile, threading, time
+import datetime as dt, email.message, http.client, json, os, re, socket, ssl, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 T = tempfile.mkdtemp()
@@ -304,6 +304,21 @@ assert appel(P, "POST", "/essayer-source", {"type": "metrique", "source": {"type
 assert appel(P, "POST", "/essayer-sortie", {"sortie": {"type": "slack", "adresse": U + "/s"}})[0] == 200 and "payant" in appel(P, "POST", "/essayer-sortie", {"sortie": cl})[1]
 srv.shutdown()
 srv.service.fermer()
+acces = comptes.Comptes(tempfile.mkdtemp())
+cles = [acces.creer(n) for n in ("un", "deux")]
+srv = serveur.lancer(port=0, acces=acces)
+P = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+A = [{"Authorization": "Bearer " + (k if isinstance(k, str) else k[-1])} for k in cles]
+for h in A:
+    assert appel(P, "POST", "/veilles", sans, **h)[0] == 201
+E2 = [(lambda e: e[e.index("/entrees/"):])(json.loads(appel(P, "GET", "/veilles/incident", **h)[1])["entree"]) for h in A]
+id1, id2 = (re.search(r"/entrees/(\w+)\.", e)[1] for e in E2)
+assert id1 != id2 and appel(P, "POST", E2[0], {"latence": 850})[0] == 200 and appel(P, "POST", E2[0].replace(id1, id2), {"latence": 1})[0] == 404      # l'adresse d'un client n'ouvre pas celle d'un autre
+assert [len(json.loads(appel(P, "GET", "/veilles/incident", **h)[1])["derniers"]) for h in A] == [1, 0]
+acces.revoquer(id1)
+assert appel(P, "POST", E2[0], {"latence": 850})[0] == 404          # client révoqué : son adresse se ferme aussi
+srv.shutdown()
 print("adresses signées : tout est bon")
 
 for x, m in (({"source": {"type": "fichier", "chemin": "/etc/passwd"}}, "local"), ({"source": {"type": "mail", "serveur": "a", "utilisateur": "b", "mot_de_passe": "c"}}, "local"), ({"source": {"type": "json", "adresse": "http://ex.fr"}}, "https"), ({"source": {"type": "site", "adresse": "https://ex.fr"}}, "convient")):

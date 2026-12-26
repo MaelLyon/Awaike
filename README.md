@@ -4,7 +4,7 @@ Un petit réseau de neurones écoute tes sources en permanence, gratuitement, et
 
 Appeler un LLM à chaque nouveauté coûte cher ; une règle fixe se trompe souvent. Awaike croise plusieurs indices (mesures, messages, heure, réglages), décide en moins d'une milliseconde, puis apprend de tes réponses « utile » ou « inutile ».
 
-> **État : preuve de concept.** Les résultats viennent de données simulées. Rien n'a encore tourné avec de vraies sources ni un vrai LLM.
+> **État : preuve de concept.** L'apprentissage n'a été mesuré que sur des données simulées. Un site, une API et un flux RSS réels ont été lus pendant un court essai ; aucun vrai LLM n'a été appelé.
 
 ## Essayer (Python 3.10 ou plus)
 
@@ -35,7 +35,8 @@ veille.donner(latence=840, tickets="Le site est très lent")
 
 ## Documentation
 
-- **[docs/VEILLES.md](docs/VEILLES.md)** : décrire un besoin, brancher des sources, recevoir les réveils, apprendre.
+- **[docs/VEILLES.md](docs/VEILLES.md)** : décrire un besoin, recevoir les réveils, apprendre.
+- **[docs/CONNECTEURS.md](docs/CONNECTEURS.md)** : sources (site, API, RSS, mail, fichier) et sorties (webhook, Slack, e-mail, Claude…).
 - [docs/MODES.md](docs/MODES.md) : les trois modes et leurs limites.
 - [docs/API.md](docs/API.md) : le contrat HTTP.
 - [docs/IDEES.md](docs/IDEES.md) : idées pour la suite.
@@ -58,6 +59,9 @@ Quand plusieurs agents IA écoutent la même conversation, ce module choisit leq
 
 ```bash
 .venv/bin/python debat/test_veilles.py
+```
+```bash
+.venv/bin/python debat/test_branchements.py        # demande aussi : pip install anthropic aiosmtpd, et openssl
 ```
 ```bash
 .venv/bin/python debat/test_modes.py
