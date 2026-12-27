@@ -1,30 +1,30 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Awaike</title><link rel="icon" href="data:,"><link rel="stylesheet" href="tableau.css"><link rel="stylesheet" href="awaike.css"></head><body>
-<header class="mer"><div class="cadre">
- <div class="haut"><h1><a href="#">Awaike</a></h1><p id="lien" role="status"><i></i><span>Connexion…</span></p>
-  <div class="cmd" id="outils" hidden><button id="nouvelle" class="fort">Nouvelle veille</button><button id="demo">Démonstration</button><button id="cloche" hidden>Me prévenir ici</button></div></div>
- <form id="porte" class="cmd" hidden><label for="jeton">Clé du service</label><input type="password" id="jeton" autocomplete="off"><button>Ouvrir</button></form>
-</div></header>
-<main class="cadre" hidden>
-<section id="accueil" hidden><form id="dire"><h2><label for="phrase">Qu'est-ce qui mérite de te déranger ?</label></h2><p>Dis-le avec tes mots. Awaike écoute en permanence, sans appeler de LLM, et ne te réveille, toi, ton agent ou ton workflow, que lorsqu'il le faut.</p>
+<title>Awaike</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -20 100 100'%3E%3Cpath d='M2 29Q50 -21 98 29Q50 79 2 29Z' fill='%2323247a'/%3E%3Ccircle cx='50' cy='29' r='17' fill='%23fb6a4b'/%3E%3C/svg%3E"><link rel="stylesheet" href="tableau.css"><link rel="stylesheet" href="awaike.css"></head><body>
+<div id="app"><header class="mer" id="cote">
+ <h1><a href="#"><svg viewBox="0 0 100 60" aria-hidden="true"><path d="M6 27Q50 -13 94 27Q50 67 6 27Z" fill="#fff"/><circle cx="50" cy="27" r="15" fill="#fb6a4b"/><circle cx="50" cy="27" r="6.5" fill="#1a1238"/></svg>Awaike</a></h1>
+ <div id="outils" hidden><button id="nouvelle">Nouvelle veille</button><nav id="liste" aria-label="Veilles"></nav><div class="bas"><button id="cloche" hidden>Me prévenir ici</button><button id="demo">Démonstration</button></div></div>
+ <p id="lien" role="status"><i></i><span>Connexion…</span></p>
+</header>
+<div id="scene"><form id="porte" hidden><h2><label for="jeton">Clé du service</label></h2><div class="cmd"><input type="password" id="jeton" autocomplete="off"><button class="fort">Ouvrir</button></div></form>
+<main hidden>
+<section id="accueil" hidden><form id="dire"><div id="grandoeil"></div><h2><label for="phrase">Qu’est-ce qui mérite de te déranger ?</label></h2><p>Dis-le avec tes mots. Awaike écoute en permanence, sans appeler de LLM, et ne te réveille, toi, ton agent ou ton workflow, que lorsqu'il le faut.</p>
  <textarea id="phrase" rows="2" maxlength="1000" required placeholder="Préviens-moi si…"></textarea><p id="d-msg" role="status"></p><div class="cmd"><button class="fort" id="d-ok">Préparer la veille</button><button type="button" id="d-annuler">Annuler</button></div></form>
  <h3>Des exemples à reprendre</h3><div id="exemples" class="puces"></div>
  <h3>Ou partir d'un modèle</h3><div id="departs" class="cartes"></div><div class="cmd"><button type="button" id="importer">Importer un fichier</button><input type="file" id="fichier" accept=".json,application/json" hidden></div></section>
 
-<section id="ensemble" hidden><div id="boite"><h2>À juger</h2><p class="doux">Une réponse suffit, et la veille apprend.</p><ol id="attente" class="cas"></ol></div><h2>Tes veilles</h2><div id="tuiles" class="cartes"></div><details><summary>État du service</summary><div id="etatService"></div><p><a href="debat">Module débats</a>, pour faire discuter plusieurs agents</p></details></section>
+<section id="ensemble" hidden><h2 id="bonjour"></h2><div id="tuiles" class="cartes"></div><div id="boite"><h2>Ces réveils t’ont-ils servi ?</h2><p class="doux">Une réponse suffit, et la veille apprend.</p><ol id="attente" class="cas"></ol></div><details><summary>État du service</summary><div id="etatService"></div><p><a href="debat">Module débats</a>, pour faire discuter plusieurs agents</p></details></section>
 
-<div id="corps" hidden><nav id="liste" aria-label="Veilles"></nav>
-<section id="veille"><div class="haut"><div><h2 id="besoin"></h2><p id="nom" class="doux"></p></div><div class="cmd" id="gestes"><button id="pause"></button></div></div>
+<div id="corps" hidden><section id="veille"><div class="haut"><div><h2 id="besoin"></h2><p id="nom" class="doux"></p></div><div class="cmd" id="gestes"><button id="pause"></button></div></div>
  <div id="guide" hidden><h3>Pour bien démarrer</h3><ol id="etapes"></ol><button id="g-masquer" class="lien">Masquer</button></div>
  <nav id="onglets" class="plat" role="tablist" aria-label="Vues"><button role="tab" data-o="suivi">Suivi</button><button role="tab" data-o="reveils">Réveils</button><button role="tab" data-o="connexions">Connexions</button><button role="tab" data-o="reglages">Réglages</button><button role="tab" data-o="variantes">Variantes</button><button role="tab" data-o="reseau">Réseau</button></nav>
  <p id="msg" role="status"></p>
 
- <div id="v-suivi" role="tabpanel"><p id="avis"></p><ul id="pourquoi"></ul><ol id="dernier" class="cas"></ol>
-  <div id="b-manuels"><h3>À la main</h3><p class="doux">Pris en compte tout de suite.</p><div id="manuels" class="grille"></div></div>
+ <div id="v-suivi" role="tabpanel"><div id="etat"><div id="oeil"></div><div><p id="avis"></p><ul id="pourquoi"></ul></div><p id="jaugeEtat"></p></div><ol id="dernier" class="cas"></ol>
+  <div id="compte"></div><div id="b-manuels"><h3>À la main</h3><p class="doux">Pris en compte tout de suite.</p><div id="manuels" class="grille"></div></div>
   <h3>Ce que la veille perçoit</h3><div class="large"><table id="entrees"></table></div>
-  <h3>Besoin de réveil au fil du temps</h3><svg id="courbe" role="img" aria-label="Besoin de réveil au fil des évaluations, avec les réveils"></svg><p id="point" class="doux"></p><div class="cle"><span><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="var(--rose)"/></svg>réveil</span><span><svg width="16" height="16"><circle cx="8" cy="8" r="5" fill="var(--bg)" stroke="var(--rose)" stroke-width="2"/></svg>déjà signalé, tu n'es pas redérangé</span></div>
-  <div id="compte"></div></div>
+  <h3>Au fil du temps</h3><svg id="courbe" role="img" aria-label="Besoin de réveil au fil des évaluations, avec les réveils"></svg><p id="point" class="doux"></p><div class="cle"><span><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="var(--rose)"/></svg>réveil</span><span><svg width="16" height="16"><circle cx="8" cy="8" r="5" fill="var(--bg)" stroke="var(--rose)" stroke-width="2.5"/></svg>déjà signalé, tu n'es pas redérangé</span></div>
+  </div>
 
  <div id="v-reveils" role="tabpanel" hidden><div id="b-oubli"><button id="oubli">J'ai raté quelque chose</button><form id="f-oubli" class="branche" hidden><label>Quand aurais-je dû te réveiller ?<input type="datetime-local" id="o-quand" required></label><p class="retour" role="status"></p><div class="cmd"><button class="fort">Le signaler</button><button type="button" id="o-annuler">Annuler</button></div></form></div>
   <h3>Réveils</h3><ol id="reveils" class="cas"></ol>
@@ -61,5 +61,5 @@
  <details id="f-plus"><summary>Plus de réglages</summary><div class="champs"><label>Nom court<input id="f-nom" pattern="[a-z0-9][a-z0-9_\-]*" maxlength="60" required title="minuscules sans accent, chiffres, _ et -"></label>
  <label>Ne pas redéranger avant, en minutes<input type="number" id="f-repos" min="0" max="525600" required></label><label>Indices reçus au minimum<input type="number" id="f-min" min="0" max="12" required></label></div></details>
  <p id="f-msg" role="status"></p><div class="cmd"><button class="fort" id="f-ok">Enregistrer</button><button type="button" id="f-annuler">Annuler</button></div></form>
-</main>
+</main></div></div>
 <script src="moteur.js"></script><script src="awaike.js"></script></body></html>

@@ -18,7 +18,7 @@ LOCAL = ("127.0.0.1", "localhost", "::1")
 TAILLE_MAX, FINIES_MAX, FLUX_MAX, OUBLI_PARTIE = 256 * 1024, 20, 20, 6 * 3600
 PAGES = {  # le tableau de bord ; ces fichiers ne contiennent aucune donnée de partie
     "/": (ACCUEIL + "/tableau/index.html", "text/html"), "/awaike.js": (ACCUEIL + "/tableau/awaike.js", "text/javascript"), "/awaike.css": (ACCUEIL + "/tableau/awaike.css", "text/css"),
-    "/debat": ("tableau/index.html", "text/html"), "/tableau.js": ("tableau/tableau.js", "text/javascript"), "/tableau.css": ("tableau/tableau.css", "text/css"),
+    "/debat": ("tableau/index.html", "text/html"), "/tableau.js": ("tableau/tableau.js", "text/javascript"), "/tableau.css": ("tableau/tableau.css", "text/css"), "/onest.woff2": ("tableau/onest.woff2", "font/woff2"),
     "/moteur.js": ("../poc_taches/front/moteur.js", "text/javascript")}
 
 
@@ -273,7 +273,7 @@ def gestionnaire(acces):
                 corps = f.read()
             s.send_response(200)
             for k, v in (("Content-Type", genre + "; charset=utf-8"), ("Content-Length", str(len(corps))), ("Cache-Control", "no-cache"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
-                         ("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")):
+                         ("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")):
                 s.send_header(k, v)
             s.end_headers()
             s.wfile.write(corps)

@@ -31,5 +31,5 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 "awaike.tableau" = ["*.html", "*.js", "*.css"]
-"awaike.debat.tableau" = ["*.html", "*.js", "*.css"]
+"awaike.debat.tableau" = ["*.html", "*.js", "*.css", "*.woff2", "*.txt"]
 "awaike.poc_taches.front" = ["moteur.js"]
