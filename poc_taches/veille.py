@@ -202,6 +202,8 @@ class Tache:
         n=next(k for k,v in s.c["entrees"].items() if v is x); r=(s.c.get("regle") or {"":[]}); r=next(iter(r.values()))
         return max([x.get("memoire_minutes",x.get("fraicheur_minutes",60))]+[2*c.get("pendant_minutes",0)+60 for c in r if c["entree"]==n])
     def _heure(s,t): return t.time()
+    def _mots(s,n,x,v): return float(contient(v,x["mots"]))       # -> niveau d'alerte d'un message
+    def _ensemble(s,x,N): return max(N,default=0)
     def _metrique(s,x,f,l,t): return 1,np.clip((l[-1]-x["normal"])/(x["alerte"]-x["normal"]),0,1)       # -> présence, niveau d'alerte
     def lire(s,t,fin=False):
         """-> valeur de chaque entrée entre 0 et 1, et présence (1 = information reçue, 0 = on ne sait pas)"""
@@ -213,7 +215,7 @@ class Tache:
             g=dt.timedelta(minutes=s._garde(x)); f=s.flux[n]
             while f and t-f[0][0]>g: f.pop(0)
             d=dt.timedelta(minutes=x.get("memoire_minutes",60) if x["type"] in("texte","mots") else x.get("fraicheur_minutes",60)); l=[v for u,v in f if t-u<=d]
-            if x["type"]=="mots": M[i]=1; X[i]=any(contient(v,x["mots"]) for v in l)
+            if x["type"]=="mots": M[i]=1; X[i]=s._ensemble(x,[s._mots(n,x,v) for v in l])
             elif x["type"]=="texte": M[i]=1; q=x["cherche"]; X[i]=max([(texte.fin if fin else texte.rapide)(v,z) for v in l for z in([q] if isinstance(q,str) else q)],default=0)   # aucun message = rien à signaler
             elif l: M[i],X[i]=s._metrique(x,f,l,t)
         return X,M

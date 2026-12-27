@@ -10,7 +10,7 @@ import asyncio, importlib, os, sys, threading, time
 
 _ICI = os.path.dirname(os.path.abspath(__file__))
 _BASE = _ICI if os.path.isdir(os.path.join(_ICI, "debat")) else os.path.dirname(_ICI)      # installé avec pip, ou lancé depuis le dépôt
-_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "branchements", "texte", "simulation")
+_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "lexique", "branchements", "texte", "simulation")
 
 
 def _charger():

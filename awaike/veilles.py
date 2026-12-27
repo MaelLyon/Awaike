@@ -6,14 +6,18 @@ from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
 import numpy as np
-import branchements, simulation, veille
+import branchements, lexique, simulation, veille
 from moteur import Refus
 
 ENTREES_MAX, VEILLES_MAX, HISTORIQUE, REVEILS = 12, 50, 300, 50
-A_PARTIR_DE, TOUS_LES = 10, 5          # apprentissage automatique : dès 10 réponses, puis toutes les 5
-MESURES = ("valeur", "variation", "inhabituel")
+A_PARTIR_DE = 10                        # apprentissage automatique : dès 10 réponses, puis toutes les Veille.tous_les
+OUBLI = 60                              # minutes autour du moment indiqué pour un réveil manqué
+MESURES = ("valeur", "variation", "inhabituel", "prevision")
 GARDE = {"metrique": 5000, "texte": 200, "mots": 1000}
 MAINTENANT = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)      # heures internes en UTC
+
+
+EPOQUE = dt.datetime(1970, 1, 1)
 
 
 def epoque(t):
@@ -30,7 +34,7 @@ def verifier(cfg, saas=False):
         veille.valider(cfg)
         E = cfg["entrees"]
         ZoneInfo(cfg.get("fuseau", "Europe/Paris"))
-        durees = [cfg.get("repos_minutes", 60)] + [x.get(k, 60) for x in E.values() for k in ("memoire_minutes", "fraicheur_minutes", "sur_minutes")]
+        durees = [cfg.get("repos_minutes", 60)] + [x.get(k, 60) for x in E.values() for k in ("memoire_minutes", "fraicheur_minutes", "sur_minutes", "dans_minutes")]
         durees += [x.get("pendant_minutes", 0) for x in (next(iter(cfg["regle"].values())) if cfg["decision"] == "regle" else [])]
     except ValueError as e:
         raise Refus(str(e))
@@ -52,6 +56,10 @@ def verifier(cfg, saas=False):
     for n, x in E.items():
         if x.get("mesure", "valeur") not in MESURES or (x["type"] != "metrique" and "mesure" in x):
             raise Refus(f"{n} : « mesure » doit être {', '.join(MESURES)}, pour une métrique")
+        if "nombre" in x and (x["type"] != "mots" or isinstance(x["nombre"], bool) or not isinstance(x["nombre"], int) or not 1 <= x["nombre"] <= 20):
+            raise Refus(f"{n} : « nombre » (de messages) doit être entre 1 et 20, pour des mots")
+        if x.get("mesure") == "prevision" and not 10 <= x.get("dans_minutes", 720) <= 43200:
+            raise Refus(f"{n} : « dans_minutes » doit être entre 10 et 43200")
         if "source" in x:
             branchements.verifier_source(n, x, saas)
     branchements.verifier_sorties(cfg.get("sorties", []), saas)
@@ -60,6 +68,21 @@ def verifier(cfg, saas=False):
     if saas and cfg["reveil"] in ("webhook", "workflow_n8n") and not cfg.get("webhook", "").startswith("https://"):
         raise Refus("« webhook » doit être une adresse https")
     return cfg
+
+
+def _pente(f, dans):
+    """Droite robuste sur la période récente (médiane des pentes) -> valeur attendue, ou None s'il manque du recul"""
+    f = f[-400:]
+    t = np.array([(u - f[-1][0]).total_seconds() / 60 for u, _ in f])
+    v = np.array([z for _, z in f])
+    if len(v) < 6 or -t[0] < 20:
+        return None
+    i = np.linspace(0, len(v) - 1, min(len(v), 40)).astype(int)
+    t, v = t[i], v[i]
+    a, b = np.triu_indices(len(v), 1)
+    ok = t[b] - t[a] >= -t[0] / 4                           # deux points trop proches ne donnent que du bruit
+    p = np.median((v[b] - v[a])[ok] / (t[b] - t[a])[ok]) if ok.any() else 0
+    return float(np.median(v - p * t) + p * dans)
 
 
 def sorties_de(cfg):
@@ -90,8 +113,11 @@ class Journal:
 
 
 class Veille(veille.Tache):
+    tous_les = 5
+    apprend_mots = saisons = True                           # débrayables, pour mesurer ce que chacun apporte (recherche/banc.py)
     def __init__(s, cfg, dossier=None, essai=False, saas=False):
         s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
+        s.lexiques, s.textes = {}, {}                       # mots appris ; messages présents lors des cas jugés
         s.releves, s.memoires, s.fonctions, s.appels, s.modifiee = {}, {}, {}, {}, False      # état des sources ; appels payants du jour
         super().__init__(verifier(cfg, saas), dossier, dict.fromkeys(("agent_llm", "workflow_n8n", "application", "webhook"), s._noter))
         s.journal = Journal()
@@ -143,6 +169,8 @@ class Veille(veille.Tache):
                 if not l.strip():
                     continue
                 d = json.loads(l)
+                if d.get("textes"):
+                    s.textes[d["id"]] = d["textes"]
                 if d["genre"] == "suite":                   # ce qu'est devenu un réveil
                     for r in s.reveils[-10:]:
                         if r["reveil"] == d["id"]:
@@ -165,7 +193,7 @@ class Veille(veille.Tache):
 
     # ----- données et décision -----
     def _garde(s, x):
-        return max(super()._garde(x), {"variation": x.get("sur_minutes", 60) + x.get("fraicheur_minutes", 60), "inhabituel": 7 * 1440}.get(x.get("mesure"), 0))
+        return max(super()._garde(x), 2880 if x["type"] == "mots" else 0, {"variation": x.get("sur_minutes", 60) + x.get("fraicheur_minutes", 60), "inhabituel": (28 if s.saisons else 7) * 1440, "prevision": max(x.get("dans_minutes", 720) / 2, 60) + x.get("fraicheur_minutes", 60)}.get(x.get("mesure"), 0))
 
     def _metrique(s, x, f, l, t):
         m = x.get("mesure", "valeur")
@@ -173,13 +201,41 @@ class Veille(veille.Tache):
             avant = [v for u, v in f if t - u >= dt.timedelta(minutes=x.get("sur_minutes", 60))]
             return (1, np.clip((l[-1] - avant[-1] - x["normal"]) / (x["alerte"] - x["normal"]), 0, 1)) if avant else (0, 0)
         if m == "inhabituel":                               # écart à ce que la veille a vu depuis 7 jours, insensible à quelques valeurs folles
-            v = np.array([v for _, v in f[:-1]])
+            v = s._comparables(f)
             if len(v) < 20:
                 return 0, 0
             milieu = np.median(v)
             ecart = max(1.4826 * np.median(np.abs(v - milieu)), 0.02 * abs(milieu), 1e-9)
             return 1, np.clip((abs(l[-1] - milieu) / ecart - 3) / 5, 0, 1)
+        if m == "prevision":                                # la valeur attendue dans « dans_minutes », si la pente récente continue
+            attendu = _pente(f, x.get("dans_minutes", 720))
+            return (0, 0) if attendu is None else (1, np.clip((attendu - x["normal"]) / (x["alerte"] - x["normal"]), 0, 1))
         return super()._metrique(x, f, l, t)
+
+    def _comparables(s, f):
+        """Les valeurs passées à la même heure, et le même genre de jour, dès qu'on en a vu trois jours ; sinon toutes."""
+        v = np.array([v for _, v in f[:-1]])
+        if not s.saisons or len(v) < 20:
+            return v
+        zone = ZoneInfo(s.c.get("fuseau", "Europe/Paris"))
+        decale = f[-1][0].replace(tzinfo=dt.timezone.utc).astimezone(zone).utcoffset().total_seconds()
+        T = np.array([(u - EPOQUE).total_seconds() for u, _ in f]) + decale
+        J, h = T // 86400, T % 86400
+        proche = np.abs((h[:-1] - h[-1] + 43200) % 86400 - 43200) <= 2700
+        proche &= J[:-1] != J[-1]                           # pas l'heure qui précède : une anomalie installée n'est pas une habitude
+        meme = proche & (((J[:-1] + 3) % 7 >= 5) == ((J[-1] + 3) % 7 >= 5))
+        for choix in (meme, proche):
+            if choix.sum() >= 12 and len(np.unique(J[:-1][choix])) >= 3:
+                return v[choix] if choix.sum() >= 20 else np.resize(v[choix], 20)
+        return v
+
+    def _mots(s, n, x, texte):
+        return lexique.niveau(texte, x["mots"], s.lexiques.get(n))
+
+    def _ensemble(s, x, niveaux):
+        """« nombre » messages francs font une alerte pleine ; un seul suffit par défaut."""
+        n = x.get("nombre", 1)
+        return max(niveaux, default=0) if n == 1 else min(1.0, sum(sorted(niveaux)[-n:]) / n)
 
     def _heure(s, t):
         return t.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(s.c.get("fuseau", "Europe/Paris"))).time()
@@ -201,7 +257,12 @@ class Veille(veille.Tache):
         t = t or MAINTENANT()
         for n, v in valeurs.items():
             s.recevoir(t, n, float(v) if s.c["entrees"][n]["type"] == "metrique" else v)
-            del s.flux[n][:-GARDE[s.c["entrees"][n]["type"]]]
+            f = s.flux[n]
+            if len(f) > 8000 and s.c["entrees"][n].get("mesure") == "inhabituel":      # quatre semaines d'habitudes : au-delà de deux jours, une valeur toutes les dix minutes suffit
+                recent = t - dt.timedelta(days=2)
+                anciens = {int((u - EPOQUE).total_seconds() // 600): (u, z) for u, z in f if u < recent}
+                f[:] = [*anciens.values(), *(e for e in f if e[0] >= recent)]
+            del f[:-(10000 if s.c["entrees"][n].get("mesure") == "inhabituel" else GARDE[s.c["entrees"][n]["type"]])]
         s.modifiee = True
         return s.battre(t)
 
@@ -269,9 +330,74 @@ class Veille(veille.Tache):
             raise Refus("« auteur » doit être responsable ou llm")
         s.retour(id, utile, auteur)
         s.journal.precieuses.add(id)
-        s._ecrire("retour", s.journal[id], utile=utile, auteur=auteur)
+        s.textes.setdefault(id, s._messages(s.journal[id]["t"]))
+        s._ecrire("retour", s.journal[id], utile=utile, auteur=auteur, textes=s.textes[id])
         oui, non = s._comptes()
-        return s.apprendre() if s.reseau and min(oui, non) >= 2 and oui + non >= A_PARTIR_DE and (oui + non) % TOUS_LES == 0 else False
+        return s.apprendre() if s.reseau and min(oui, non) >= 2 and oui + non >= A_PARTIR_DE and (oui + non) % s.tous_les == 0 else False
+
+    def oubli(s, quand, auteur="responsable"):
+        """« Tu aurais dû me réveiller vers telle heure » : le cas le plus parlant de ce moment devient un vrai besoin."""
+        L = [l for l in s.journal.lignes.values() if abs((l["t"] - quand).total_seconds()) <= OUBLI * 60]
+        if not L:
+            raise Refus("aucune évaluation gardée autour de ce moment")
+        if any(l["etat"] == "réveil" for l in L):
+            raise Refus("la veille t'a réveillé à ce moment-là : réponds plutôt à ce réveil")
+        l = max(L, key=lambda l: (l["score"] or 0, l["X"].sum(), -abs((l["t"] - quand).total_seconds())))
+        return s._ligne(l), s.juger(l["id"], True, auteur)
+
+    def _messages(s, t):
+        """Ce que la veille avait sous les yeux à cet instant."""
+        r = {}
+        for n, x in s.c["entrees"].items():
+            if x["type"] == "mots":
+                d = dt.timedelta(minutes=x.get("memoire_minutes", 60))
+                L = [v for u, v in s.flux[n] if dt.timedelta(0) <= t - u <= d][-10:]
+                if L:
+                    r[n] = L
+        return r
+
+    def apprendre(s, minimum=A_PARTIR_DE):
+        """Les mots d'abord, puis le réseau. Il s'entraîne sur l'avis de mots appris sans le cas jugé : sinon il leur ferait trop confiance."""
+        if not s.reseau or (len(s.retours) < minimum and not s.consignes):
+            return False
+        if not s.apprend_mots or not any(s.textes.values()):
+            return super().apprendre(minimum)
+        ids, X0 = list(s.retours), {}
+        plis = {i: k % 4 for k, i in enumerate(sorted(ids, key=lambda i: (s.retours[i][0], i)))}
+        exemples = lambda n, sauf=None: [(z, s.retours[i][0], 1 / len(T[n]) if s.retours[i][0] else 1.0) for i, T in s.textes.items() if i in s.retours and n in T and plis[i] != sauf for z in T[n]]
+        lexiques = {}
+        for j, (n, x) in enumerate(s.c["entrees"].items()):
+            if x["type"] != "mots":
+                continue
+            lexiques[n] = lexique.apprendre(exemples(n), x["mots"])
+            for k in range(4):
+                W = lexique.apprendre(exemples(n, k), x["mots"])
+                for i in ids:
+                    if plis[i] == k and n in s.textes.get(i, {}):
+                        X = X0.setdefault(i, s.journal[i]["X"].copy())
+                        X[j] = s._ensemble(x, [lexique.niveau(z, x["mots"], W) for z in s.textes[i][n]])
+        avant = {i: s.journal[i]["X"] for i in X0}
+        for i, X in X0.items():
+            s.journal[i]["X"] = X
+        try:
+            fait = super().apprendre(minimum)
+        finally:
+            for i, X in avant.items():
+                s.journal[i]["X"] = X
+        if fait:
+            s.lexiques = lexiques
+            if s.dossier:
+                with open(s._f(f"lexique_{s.version:03d}.json"), "w", encoding="utf8") as f:
+                    json.dump(lexiques, f, ensure_ascii=False)
+        return fait
+
+    def revenir(s, v):
+        super().revenir(v)
+        f = s.dossier and os.path.join(s.dossier, f"lexique_{v:03d}.json")
+        s.lexiques = {}
+        if v and f and os.path.exists(f):
+            with open(f, encoding="utf8") as g:
+                s.lexiques = json.load(g)
 
     def _comptes(s):
         oui = sum(v for v, _ in s.retours.values())
