@@ -11,6 +11,7 @@ RACINE = os.path.dirname(ICI)
 ACCUEIL = next(d for d in (os.path.join(RACINE, "awaike"), RACINE) if os.path.exists(os.path.join(d, "veilles.py")))      # dépôt, ou paquet installé
 sys.path[:0] = [ICI, ACCUEIL]
 import moteur, partie_simulee, veilles
+import assistant
 from moteur import Refus
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
@@ -40,11 +41,11 @@ class Service(veilles.Veilles):
         s._init_veilles()
 
     # ----- compteurs -----
-    def compter(s, quoi):
+    def compter(s, quoi, n=1):
         m = s.usage.setdefault(time.strftime("%Y-%m", time.gmtime()), {"evenements": 0, "paroles": 0, "parties": 0, "entrainements": 0})
-        if quoi == "evenements" and s.limites["evenements_mois"] and m["evenements"] >= s.limites["evenements_mois"]:
+        if quoi == "evenements" and s.limites["evenements_mois"] and m["evenements"] + n > s.limites["evenements_mois"]:
             raise Trop("limite mensuelle d'événements atteinte")
-        m[quoi] = m.get(quoi, 0) + 1
+        m[quoi] = m.get(quoi, 0) + n
         s.usage_ecrit = False
 
     def sauver(s):
@@ -136,6 +137,13 @@ class Service(veilles.Veilles):
         if (methode, chemin) == ("POST", "/veilles"):
             v, neuve = s.poser(d)
             return (201 if neuve else 200), {"nom": v.nom, "creee": neuve}
+        if (methode, chemin) == ("POST", "/proposer"):
+            if not isinstance(d.get("phrase"), str) or not 0 < len(d["phrase"].strip()) <= 1000:
+                raise Refus("« phrase » : décrire le besoin en 1000 caractères au plus")
+            return 200, assistant.proposer(d["phrase"], list(s.veilles))
+        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)/passe", chemin)
+        if methode == "POST" and m:
+            return 200, s.passe(m[1], d)
         if (methode, chemin) == ("POST", "/essayer-source"):
             return 200, s.essayer_source(d)
         if (methode, chemin) == ("POST", "/essayer-sortie"):
@@ -359,7 +367,7 @@ def gestionnaire(acces):
                 n = int(s.headers.get("Content-Length") or 0)
             except ValueError:
                 n = -1
-            if not 0 <= n <= TAILLE_MAX:
+            if not 0 <= n <= (4 * TAILLE_MAX if urlsplit(s.path).path.endswith("/passe") else TAILLE_MAX):
                 s.close_connection = True
                 return s._repondre(413, {"erreur": "message trop long"})
             brut = s.rfile.read(n)

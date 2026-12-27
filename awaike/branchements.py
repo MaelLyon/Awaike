@@ -372,9 +372,12 @@ def clair(n):
 def message(r, lien=None):
     L = [f"Awaike : {r['besoin']}"]
     forts = [f"{clair(n)} {round(x * 100)} %" for n, x in r["indices"].items() if isinstance(x, (int, float)) and x > 0.3]
-    if r.get("score") is not None:
+    if r.get("raisons"):
+        L += r["raisons"]
+    elif r.get("score") is not None:
         L.append(f"Besoin estimé à {round(r['score'] * 100)} %." + (f" Indices : {', '.join(forts)}." if forts else ""))
-    L += [f"« {v[-1][:300]} »" for v in r["derniers"].values() if v and isinstance(v[-1], str)]
+    if not r.get("raisons"):
+        L += [f"« {v[-1][:300]} »" for v in r["derniers"].values() if v and isinstance(v[-1], str)]
     if r.get("reponse"):
         L.append("\n" + r["reponse"])
     if lien:

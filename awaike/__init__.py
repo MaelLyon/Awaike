@@ -10,7 +10,7 @@ import asyncio, importlib, os, sys, threading, time
 
 _ICI = os.path.dirname(os.path.abspath(__file__))
 _BASE = _ICI if os.path.isdir(os.path.join(_ICI, "debat")) else os.path.dirname(_ICI)      # installé avec pip, ou lancé depuis le dépôt
-_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "lexique", "branchements", "texte", "simulation")
+_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "lexique", "assistant", "branchements", "texte", "simulation")
 
 
 def _charger():
@@ -114,6 +114,14 @@ class Veille:
     def rejouer(s, **reglages):
         """Ce qui aurait changé avec d'autres réglages, ex. rejouer(sensibilite=0.3). Ne modifie rien."""
         return s._appel("rejouer", reglages)
+
+    def oubli(s, quand=None):
+        """« Tu aurais dû me réveiller » : quand = datetime (local si sans fuseau), maintenant par défaut."""
+        return s._appel("oubli", {"quand": quand.timestamp()} if quand else {})["appris"]
+
+    def passe(s, csv, garder=False):
+        """Rejoue un tableau CSV du passé (date;entrée;…) : combien de réveils ? garder=True : la veille neuve démarre avec ce passé."""
+        return s._appel("passe", {"texte": csv, "garder": garder})
 
     def pause(s, oui=True):
         s._appel("reglages", {"pause": oui})

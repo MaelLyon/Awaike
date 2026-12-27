@@ -21,16 +21,17 @@ def _depart(texte, mots):
 
 def apprendre(exemples, mots):
     """exemples : [(texte, vrai besoin, poids)] -> {morceau: poids}, positif s'il annonce un besoin"""
-    vus = {}
-    for t, v, q in exemples:                        # le même message jugé deux fois ne compte pas double
-        vus[(t, v)] = max(q, vus.get((t, v), 0))
+    vus, fois = {}, {}
+    for t, v, q in exemples:                        # un message répété compte trois fois au plus
+        vus[(t, v)] = min(3.0, vus.get((t, v), 0) + q)
+        fois[(t, v)] = min(3, fois.get((t, v), 0) + 1)
     if not vus:
         return {}
     M = [morceaux(t) for t, _ in vus]
     compte = {}
-    for m in M:
+    for m, n in zip(M, fois.values()):
         for k in m:
-            compte[k] = compte.get(k, 0) + 1
+            compte[k] = compte.get(k, 0) + n
     V = sorted((k for k, n in compte.items() if n >= 2), key=lambda k: (-compte[k], k))[:MAX]
     if not V:
         return {}

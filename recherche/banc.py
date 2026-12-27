@@ -188,7 +188,7 @@ def comparer(noms, graines, metiers):
             z = sum(z)
             tot += z
             L.append(f"{z[1] / max(1, z[0]):.0%}, {z[2] / len(graines):.1f}")
-        print(f"| {n} | " + " | ".join(L) + f" | **{tot[1] / max(1, tot[0]):.0%}** ± {100 * ecart([x[1] / x[0] for x in periodes.values()]):.0f} | **{tot[2] / len(graines):.1f}** ± {ecart([x[2] for x in periodes.values()]):.1f} | {tot[3] / max(1, tot[1]):.0f} min |")
+        print(f"| {n} | " + " | ".join(L) + f" | **{tot[1] / max(1, tot[0]):.0%}** ± {100 * ecart([x[1] / max(1, x[0]) for x in periodes.values()]):.0f} | **{tot[2] / len(graines):.1f}** ± {ecart([x[2] for x in periodes.values()]):.1f} | {tot[3] / max(1, tot[1]):.0f} min |")
     print(f"\n{time.time() - t:.0f} s")
 
 
