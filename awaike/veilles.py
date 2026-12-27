@@ -300,7 +300,8 @@ class Veille(veille.Tache):
                 with open(os.path.join(d, "variante.json"), encoding="utf8") as f:
                     infos = json.load(f)
                 with open(os.path.join(d, "config.json"), encoding="utf8") as f:
-                    c = Veille(json.load(f), d, saas=s.saas, ombre=True)
+                    c = json.load(f)
+                c = Veille(c, d, saas=s.saas, ombre=True)
                 c.infos = infos
                 s.variantes[id] = c
             except Exception as e:                          # une variante abîmée n'empêche pas la veille de tourner
@@ -958,7 +959,8 @@ class Veilles:
             if os.path.exists(f):
                 try:
                     with open(f, encoding="utf8") as g:
-                        s.veilles[nom] = Veille(json.load(g), os.path.join(base, nom), saas=s.mode == "saas")
+                        c = json.load(g)                # refermé avant de créer la veille, qui réécrit ce fichier : Windows le refuse s'il est ouvert
+                    s.veilles[nom] = Veille(c, os.path.join(base, nom), saas=s.mode == "saas")
                 except Exception as e:                      # une veille abîmée n'empêche pas les autres
                     print(f"veille « {nom} » non chargée : {e}", flush=True)
         if s.veilles:

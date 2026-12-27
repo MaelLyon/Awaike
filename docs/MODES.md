@@ -19,6 +19,8 @@ python3 -m venv .venv && .venv/bin/pip install .
 
 ## 1. Local, avec tableau de bord
 
+Le plus simple : `lancer.cmd` (Windows) ou `./lancer.sh` (macOS, Linux), qui installent, démarrent et ouvrent la page. Ou, après l'installation ci-dessus :
+
 ```bash
 .venv/bin/awaike local
 ```

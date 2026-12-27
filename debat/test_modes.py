@@ -86,7 +86,8 @@ dos = tempfile.mkdtemp()
 C = comptes.Comptes(dos)
 a, b = C.creer("Studio A", {"parties": 2, "evenements_mois": 5}), C.creer("Studio B")
 brut = open(os.path.join(dos, "clients.json"), encoding="utf8").read()
-assert a not in brut and a.split("_", 2)[2] not in brut and oct(os.stat(os.path.join(dos, "clients.json")).st_mode)[-3:] == "600"
+assert a not in brut and a.split("_", 2)[2] not in brut
+assert os.name == "nt" or oct(os.stat(os.path.join(dos, "clients.json")).st_mode)[-3:] == "600"      # Windows n'a pas ces droits
 srv = serveur.lancer(port=0, acces=C)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 port = srv.server_address[1]

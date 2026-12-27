@@ -1,4 +1,4 @@
-"""awaike local [--demo] [--port 8787] [--dossier D]      tableau de bord et service sur cette machine
+"""awaike local [--demo] [--ouvrir] [--port 8787] [--dossier D]      tableau de bord et service sur cette machine
 awaike saas [--hote H] [--port 8787] [--dossier D]     plusieurs clients, une clé chacun
 awaike cle creer NOM [--dossier D]                     affiche la clé une seule fois
 awaike cle lister | cle revoquer ID [--dossier D]"""

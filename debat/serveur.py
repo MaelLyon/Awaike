@@ -2,7 +2,7 @@
   python debat/serveur.py [--port 8787] [--hote 127.0.0.1] [--dossier debat/donnees] [--demo]     une seule application
   python debat/serveur.py --saas [...]                                                            plusieurs clients, une clé chacun
 En mode simple, un jeton est exigé si la variable VEILLE_JETON est définie."""
-import argparse, collections, hmac, html, json, os, re, signal, sys, threading, time
+import argparse, collections, hmac, html, json, os, re, signal, sys, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -461,6 +461,7 @@ def principal(args=None, dossier=os.path.join(ICI, "donnees")):
     a.add_argument("--port", type=int, default=8787)
     a.add_argument("--dossier", default=dossier)
     a.add_argument("--demo", action="store_true", help="lance la démonstration ; rien n'est enregistré")
+    a.add_argument("--ouvrir", action="store_true", help="ouvre le tableau de bord dans le navigateur")
     a.add_argument("--saas", action="store_true", help="plusieurs clients, une clé chacun")
     a = a.parse_args(args)
     print("Préparation du réseau…", flush=True)
@@ -477,6 +478,8 @@ def principal(args=None, dossier=os.path.join(ICI, "donnees")):
             threading.Thread(target=partie_simulee.demo, args=(srv.service,), daemon=True).start()
     threading.Thread(target=srv.acces.charger, daemon=True).start()
     print(f"Prêt. Tableau de bord : http://{a.hote}:{a.port}/", flush=True)
+    if a.ouvrir:
+        webbrowser.open(f"http://{a.hote}:{a.port}/")
 
     def arret(*_):
         raise KeyboardInterrupt

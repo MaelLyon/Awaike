@@ -6,16 +6,18 @@ Appeler un LLM à chaque nouveauté coûte cher ; une règle fixe se trompe souv
 
 > **État : preuve de concept.** L'apprentissage n'a été mesuré que sur des données simulées. Un site, une API et un flux RSS réels ont été lus pendant un court essai ; aucun vrai LLM n'a été appelé.
 
-## Essayer (Python 3.10 ou plus)
+## Installer sur son ordinateur (Python 3.10 ou plus)
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install .
-```
-```bash
-.venv/bin/awaike local
+git clone https://github.com/MaelLyon/Awaike.git
 ```
 
-Puis ouvrir http://127.0.0.1:8787 et cliquer sur « Démonstration » : trois semaines fictives en une minute.
+- **Windows** : double-cliquer sur `lancer.cmd`.
+- **macOS, Linux** : `./lancer.sh`
+
+Le premier lancement installe le nécessaire dans le dossier, puis le tableau de bord s'ouvre sur http://127.0.0.1:8787. Tout reste sur la machine : aucun compte, aucune clé, données dans `debat/donnees`. `git pull` met à jour.
+
+Pour essayer, cliquer sur « Démonstration » : trois semaines fictives en une minute.
 
 ## Trois façons de l'utiliser
 
