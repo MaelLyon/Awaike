@@ -54,7 +54,9 @@ print(f"prévision : OK, prévenu {20 - k} h avant, {r[k]['raisons'][0]}")
 mots = lambda n: V.Veille(base({"m": {"type": "mots", "mots": ["retard"], "nombre": n, "importance": 0.9, "memoire_minutes": 60}}), essai=True)
 v = mots(3)
 L = [v.donner({"m": f"encore du retard {k}"}, T0 + dt.timedelta(minutes=k))[0]["X"][0] for k in range(3)]
-assert [round(x, 2) for x in L] == [0.33, 0.67, 1], L
+assert [round(x, 2) for x in L] == [0.11, 0.44, 1], L
+v = mots(2)
+assert not v.donner({"m": "du retard"}, T0)[1] and v.donner({"m": "retard encore"}, T0 + dt.timedelta(minutes=9))[1]
 for n in (0, 21, True, 1.5):
     refuse(lambda: V.verifier(base({"m": {"type": "mots", "mots": ["a"], "nombre": n, "importance": 0.9}})), "nombre")
 print("plusieurs messages : OK")

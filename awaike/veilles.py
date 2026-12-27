@@ -172,6 +172,7 @@ class Veille(veille.Tache):
     apprend_mots = saisons = True                           # débrayables, pour mesurer ce que chacun apporte (recherche/banc.py)
     def __init__(s, cfg, dossier=None, essai=False, saas=False):
         s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
+        s.vus = None
         s.lexiques, s.textes = {}, {}                       # mots appris ; messages présents lors des cas jugés
         s.releves, s.memoires, s.fonctions, s.appels, s.modifiee = {}, {}, {}, {}, False      # état des sources ; appels payants du jour
         super().__init__(verifier(cfg, saas), dossier, dict.fromkeys(("agent_llm", "workflow_n8n", "application", "webhook"), s._noter))
@@ -291,9 +292,9 @@ class Veille(veille.Tache):
         return lexique.niveau(texte, x["mots"], s.lexiques.get(n))
 
     def _ensemble(s, x, niveaux):
-        """« nombre » messages francs font une alerte pleine ; un seul suffit par défaut."""
+        """« nombre » messages francs font une alerte pleine ; en dessous, le niveau reste bas (1 sur 2 : 25 %). Un seul suffit par défaut."""
         n = x.get("nombre", 1)
-        return max(niveaux, default=0) if n == 1 else min(1.0, sum(sorted(niveaux)[-n:]) / n)
+        return max(niveaux, default=0) if n == 1 else min(1.0, sum(sorted(niveaux)[-n:]) / n) ** 2
 
     def _heure(s, t):
         return t.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(s.c.get("fuseau", "Europe/Paris"))).time()
@@ -351,7 +352,7 @@ class Veille(veille.Tache):
 
     def raisons(s, l):
         """Ce qui compte en ce moment, dit simplement, avec les vraies valeurs."""
-        P = [p["entree"] for p in s.pourquoi(l)]
+        P = [p["entree"] for p in s.pourquoi(l) if abs(l["score"] - p["sans"]) > 0.08]
         if not P or l["etat"] in ("réveil", "déjà signalé"):        # plusieurs indices forts : en enlever un seul ne change rien
             P += [n for i, n in enumerate(s.noms) if l["X"][i] * l["M"][i] > 0.5 and s.c["entrees"][n].get("effet") != "baisse" and n not in P]
         return [s._raconter(n, l["t"]) for n in P[:3]]
@@ -360,7 +361,7 @@ class Veille(veille.Tache):
         x, f, nom = s.c["entrees"][n], s.flux[n], branchements.clair(n)
         retient = " Cela retient la veille." if x.get("effet") == "baisse" else ""
         if x["type"] == "heure":
-            return f"{nom} : c'est l'heure ({x['plage']}).{retient}"
+            return f"{nom} : on est entre {x['plage'].replace('-', ' et ')}.{retient}"
         if x["type"] == "manuel":
             return f"{nom} : activé à {round(x['valeur'] * 100)} %.{retient}"
         if not f:
@@ -386,6 +387,8 @@ class Veille(veille.Tache):
 
     def mots_appris(s):
         """{entrée: {annoncent, rassurent}} : les morceaux appris, remis en mots lisibles."""
+        if s.vus and s.vus[0] is s.lexiques:
+            return s.vus[1]
         entiers = {}
         for T in s.textes.values():
             for L in T.values():
@@ -397,7 +400,11 @@ class Veille(veille.Tache):
         for n, W in s.lexiques.items():
             L = sorted(W.items(), key=lambda z: -abs(z[1]))
             r[n] = {cle: list(dict.fromkeys(mettre(k) for k, w in L if w * signe > 0.25))[:8] for cle, signe in (("annoncent", 1), ("rassurent", -1))}
-        return {n: x for n, x in r.items() if x["annoncent"] or x["rassurent"]}
+        for x in r.values():                                # une paire n'apporte rien si ses deux mots sont déjà montrés
+            for cle, L in x.items():
+                x[cle] = [m for m in L if " " not in m or not set(m.split()) <= set(L)]
+        s.vus = s.lexiques, {n: x for n, x in r.items() if x["annoncent"] or x["rassurent"]}
+        return s.vus[1]
 
     def rejouer(s, d):
         """Que se serait-il passé avec d'autres réglages ? Compare les mêmes évaluations, avec le réseau d'aujourd'hui. Rien n'est modifié."""
@@ -446,6 +453,10 @@ class Veille(veille.Tache):
     def oubli(s, quand, auteur="responsable"):
         """« Tu aurais dû me réveiller vers telle heure » : le cas le plus parlant de ce moment devient un vrai besoin."""
         L = [l for l in s.journal.lignes.values() if abs((l["t"] - quand).total_seconds()) <= OUBLI * 60]
+        if not L and abs((MAINTENANT() - quand).total_seconds()) <= OUBLI * 60:
+            X, M = s.lire(MAINTENANT())                     # rien encore : la situation du moment fait l'affaire
+            L = [dict(id=len(s.journal), t=MAINTENANT(), X=X, M=M, etat="dort", score=s._avis(X, M) if s.reseau else None)]
+            s.journal.append(L[0])
         if not L:
             raise Refus("aucune évaluation gardée autour de ce moment")
         if any(l["etat"] == "réveil" for l in L):

@@ -43,10 +43,15 @@ Dans le tableau de bord (« Nouvelle veille », avec des modèles), dans le code
 
 Chacun accepte `importance` (0 à 1) et `effet` : `hausse` ou `baisse` pour ce qui retient. `alerte` peut être plus petite que `normal`.
 
+Pour ne pas partir de zéro : écrire son besoin en une phrase dans le tableau de bord, ou `POST /proposer`. Des règles simples, sans LLM, proposent une configuration à relire.
+
 Une `metrique` peut surveiller autre chose que sa valeur, avec `mesure` :
 
 - `variation` : l'écart avec la valeur d'il y a `sur_minutes` (60 par défaut), entre `normal` et `alerte`.
-- `inhabituel` : l'écart avec les 7 derniers jours. Rien à régler, mais il faut 20 valeurs avant le premier avis. Ne tient pas compte de l'heure : en simulation, des pics ×4 sont tous vus sur une valeur stable, mais un sur deux seulement si elle triple entre la nuit et le jour.
+- `inhabituel` : l'écart avec les quatre dernières semaines, à la même heure et le même genre de jour (semaine ou week-end) dès que trois jours sont connus. Rien à régler, mais il faut 20 valeurs avant le premier avis.
+- `prevision` : la valeur attendue dans `dans_minutes` (720 par défaut) si la pente récente continue. `alerte` est la limite à ne pas atteindre. Une valeur basse mais stable ne réveille pas.
+
+Pour des `mots`, `nombre: 3` demande trois messages avant l'alerte pleine.
 
 `mots` ne comprend pas le sens : « lent » trouve aussi « le problème de lenteur est réglé ». Les réponses « inutile » limitent l'effet de ces erreurs.
 
@@ -90,3 +95,12 @@ Les réglages (importance, sensibilité, valeur) sont des entrées du réseau, j
 - Au redémarrage, tout est conservé. Après un arrêt brutal, les 30 dernières secondes de données peuvent manquer.
 - Une veille supprimée est mise de côté dans `veilles_supprimees/`, pas effacée.
 - L'apprentissage n'a été mesuré que sur des données simulées. Mail, Slack, Discord, Telegram, ntfy, e-mail et Claude n'ont été testés que face à de faux serveurs.
+
+## Ce que la veille apprend
+
+- **L'importance réelle des indices**, par le réseau.
+- **Les mots** : dans une entrée `mots`, tes réponses montrent quels mots annoncent un besoin et lesquels rassurent (« plus bloqué, merci »). Les mots choisis au départ servent de point de départ. Pour cela, les messages présents lors des cas jugés sont gardés dans `journal.jsonl`, sur la machine du service.
+- **Ce qu'elle a raté** : « J'ai raté quelque chose », ou `POST /veilles/{nom}/oubli`.
+- **Ton passé** : `POST /veilles/{nom}/passe` rejoue un tableau CSV (10 000 lignes au plus) et dit quand elle t'aurait réveillé. Avec `garder`, une veille neuve démarre avec ces habitudes, et ses réveils passés peuvent être jugés tout de suite.
+
+Mesures et limites : [RECHERCHE.md](RECHERCHE.md).

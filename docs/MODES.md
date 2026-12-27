@@ -48,7 +48,7 @@ awaike.fermer()
 ```
 
 - `veille.regler(sensibilite=0.7, importances={"latence": 0.9}, valeurs={"maintenance": 1})`, `veille.etat()`, `veille.supprimer()`.
-- `veille.brancher("stock", ma_fonction, toutes_les_minutes=10)`, `veille.rejouer(sensibilite=0.3)`, `veille.pause()`.
+- `veille.brancher("stock", ma_fonction, toutes_les_minutes=10)`, `veille.rejouer(sensibilite=0.3)`, `veille.pause()`, `veille.oubli()`, `veille.passe(csv)`.
 - `awaike.tableau()` ouvre le tableau de bord du programme et rend son adresse.
 - Une demande incorrecte lève `awaike.Refus`.
 - Module débats : `awaike.creer_partie(agents)`, puis `partie.debattre(faire_parler)` ou `await partie.debattre_async(faire_parler)`.

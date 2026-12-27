@@ -17,6 +17,9 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
 | `POST /veilles/{nom}/retours` | `{id, utile, auteur?}` | `{ok, appris}` ; `id` : numéro d'un réveil ou d'une évaluation. `auteur` : `responsable` (l'emporte) ou `llm` |
 | `POST /veilles/{nom}/reglages` | `{sensibilite?, repos_minutes?, pause?, importances?, valeurs?}` | `{ok}` |
 | `POST /veilles/{nom}/rejouer` | mêmes champs | `{evaluations, reveils_avant, reveils_apres, vrais, vrais_gardes, inutiles, inutiles_evites}` ; ne modifie rien |
+| `POST /veilles/{nom}/oubli` | `{quand?}` en secondes (epoch), maintenant par défaut | `{evaluation, appris}` : elle aurait dû réveiller à ce moment |
+| `POST /veilles/{nom}/passe` | `{texte, garder?}`, un CSV `date;entrée;…` de 1 Mo au plus | `{lignes, ignorees, depuis, jusque, reveils, par_semaine, exemples, garde}` ; chaque ligne compte comme un envoi de données |
+| `POST /proposer` | `{phrase}` | `{config, compris, reconnu}` ; ne crée rien, n'appelle aucun LLM |
 | `POST /essayer-source` | `{type, source, veille?}` | `{valeurs}` |
 | `POST /essayer-sortie` | `{sortie, veille?}` | `{ok}` ; refusé pour `claude`, payant |
 | `POST /entrees/{adresse signée}?entree=&chemin=` | données d'un autre outil | `{ok, reveil}` ; sans clé, l'adresse suffit |
@@ -36,6 +39,7 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
   "score": 0.99,
   "indices": {"ping": 1.0, "latence": 1.0, "tickets": 1.0, "maintenance": 0.0},
   "pourquoi": [{"entree": "latence", "sans": 0.41}],
+  "raisons": ["Latence à 840 (normal : 100, alerte : 800)."],
   "derniers": {"latence": [170, 180, 850], "tickets": ["Le site est très lent"]}
 }
 ```

@@ -101,6 +101,8 @@ def jouer(metier, graine, variante):
     v = V.Veille(cfg, essai=True)
     for k, x in variante.get("veille", {}).items():
         setattr(v, k, x)
+    if variante.get("prudent"):
+        prudent(v)
     if variante.get("muet"):
         v.apprendre = lambda *a, **k: False
     if "seuil" in variante:                                        # référence : une règle à la main, sans réseau
@@ -124,7 +126,7 @@ def jouer(metier, graine, variante):
             W.append(i)
             repondre(l["id"], y[i])
         elif i % JOUR == JOUR - 1:
-            for z in v.a_relire_un_peu()[:1]:
+            for z in v.a_relire_un_peu()[:variante.get("questions", 1)]:
                 questions += 1
                 repondre(z["id"], y[z["id"]])
     m = len(D) // 2                                                # jugé sur la seconde moitié, une fois l'apprentissage lancé
@@ -135,6 +137,27 @@ def jouer(metier, graine, variante):
 
 def prevoir(c):
     return {**c, "entrees": {n: {**x, "mesure": "prevision", "dans_minutes": 480, "normal": 50, "alerte": 0} if n == "reste" else x for n, x in c["entrees"].items()}}
+
+
+def prudent(v):
+    """N'adopte un apprentissage que s'il fait mieux que le réseau de départ sur des réponses cachées (validation croisée)."""
+    ordinaire, T = v.apprendre, _M["veille"]
+
+    def apprendre(*a, **k):
+        avant, mots, version = v.reseau.p, v.lexiques, v.version
+        if not ordinaire(*a, **k):
+            return False
+        ids = sorted(v.retours)
+        y = np.array([v.retours[i][0] for i in ids])
+        w = np.where(y, v.sensibilite, 1 - v.sensibilite)
+        w = w / w.sum()
+        P = np.array([v.reseau._avant(v.reseau.p0, v.reseau.entree(v.journal[i]["X"][None], v.journal[i]["M"][None], np.array(v.importances, float)[None], [v.sensibilite]))[1][0] for i in ids])
+        depart = float(-(w * np.log(np.clip(np.where(y, P, 1 - P), 1e-3, 1))).sum())
+        if T.comparer_tailles(v, [v.reseau.couches])[0]["erreur"] >= depart:
+            v.reseau.p, v.lexiques, v.version = avant, mots, version
+            return False
+        return True
+    v.apprendre = apprendre
 
 
 def nombre(c, n):
@@ -152,6 +175,8 @@ VARIANTES = {
     "+ prévision": {"cfg": prevoir},
     "+ oublis signalés": {"cfg": prevoir, "oublis": 1},
     "+ deux messages": {"cfg": lambda c: nombre(prevoir(c), 2), "oublis": 1},
+    "+ apprentissage vérifié": {"cfg": lambda c: nombre(prevoir(c), 2), "oublis": 1, "prudent": 1},
+    "+ deux questions par jour": {"cfg": lambda c: nombre(prevoir(c), 2), "oublis": 1, "questions": 2},
     "+ apprendre à chaque réponse": {"cfg": prevoir, "oublis": 1, "veille": {"tous_les": 1}},
 }
 
@@ -194,4 +219,4 @@ def comparer(noms, graines, metiers):
 
 if __name__ == "__main__":
     A = [a for a in sys.argv[1:] if not a.startswith("--")]
-    comparer(A or list(VARIANTES), range(100, 110) if "--juge" in sys.argv else range(6), [m for m in METIERS if f"--{m}" in sys.argv] or list(METIERS))
+    comparer(A or list(VARIANTES), range(200, 210) if "--juge" in sys.argv else range(6), [m for m in METIERS if f"--{m}" in sys.argv] or list(METIERS))

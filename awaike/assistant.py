@@ -106,7 +106,8 @@ def proposer(phrase, prises=()):
         mots = [w for w in dict.fromkeys(re.findall(r"\b[a-zà-ÿ0-9]{4,40}\b", sans.lower())) if simple(w) not in ARTICLES][:5]
         ajouter("messages", f"Un message contient un de ces mots : {', '.join(mots) or 'urgent'}.", type="mots", mots=mots or ["urgent"], memoire_minutes=180)
     s = 0.75 if re.search(r"\b(urgen\w+|critiques?|vital\w*|surtout pas rater|ne rien rater|absolument|moindre)\b", t) else 0.3 if re.search(r"\b(seulement|uniquement|vraiment|graves?)\b", t) else 0.5
-    base = _nom(" ".join([w for w in re.findall(r"[a-z0-9]{3,}", dehors) if w not in ARTICLES][:3]))
+    sujets = [liens[0].split("/")[2]] if liens else [z[1] for z in trouvees] + [m[0] for m in re.finditer(TEXTES + "|" + ACTUS, dehors)] or ([site[1]] if site else [])
+    base = _nom(" ".join(dict.fromkeys(sujets[:2]))) if sujets else _nom(" ".join([w for w in re.findall(r"[a-z0-9]{3,}", dehors) if w not in ARTICLES][:3]))
     nom, k = base, 2
     while nom in prises:
         nom, k = f"{base}_{k}", k + 1

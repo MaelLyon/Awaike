@@ -36,6 +36,7 @@ veille.donner(latence=840, tickets="Le site est très lent")
 ## Documentation
 
 - **[docs/VEILLES.md](docs/VEILLES.md)** : décrire un besoin, recevoir les réveils, apprendre.
+- **[docs/RECHERCHE.md](docs/RECHERCHE.md)** : ce qui a été mesuré, gardé et écarté.
 - **[docs/CONNECTEURS.md](docs/CONNECTEURS.md)** : sources (site, API, RSS, mail, fichier) et sorties (webhook, Slack, e-mail, Claude…).
 - [docs/MODES.md](docs/MODES.md) : les trois modes et leurs limites.
 - [docs/API.md](docs/API.md) : le contrat HTTP.
@@ -59,6 +60,12 @@ Quand plusieurs agents IA écoutent la même conversation, ce module choisit leq
 
 ```bash
 .venv/bin/python debat/test_veilles.py
+```
+```bash
+.venv/bin/python debat/test_recherche.py
+```
+```bash
+.venv/bin/python debat/test_assistant.py
 ```
 ```bash
 .venv/bin/python debat/test_branchements.py        # demande aussi : pip install anthropic aiosmtpd, et openssl
