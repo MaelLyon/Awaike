@@ -47,7 +47,8 @@ def valider(c):
         if len(r)!=1 or next(iter(r)) not in("toutes","une"): e.append("« regle » doit contenir « toutes » ou « une »")
         else:
             for x in next(iter(r.values())):
-                if E.get(x.get("entree"),{}).get("type")!="metrique": e.append(f"règle : « {x.get('entree')} » n'est pas une métrique déclarée")
+                if x.get("entree") not in E: e.append(f"règle : « {x.get('entree')} » n'est pas une entrée déclarée")
+                elif E[x["entree"]].get("type")!="metrique" and "pendant_minutes" in x: e.append(f"règle : « pendant_minutes » ne vaut que pour une métrique, pas pour « {x['entree']} »")
                 if x.get("si") not in OPS or not nombre(x.get("valeur")): e.append("règle : « si » ou « valeur » incorrect")
     else: e.append("« decision » doit être reseau ou regle")
     if c.get("reveil") not in("agent_llm","workflow_n8n","application","webhook"): e.append("« reveil » doit être application, webhook, agent_llm ou workflow_n8n")
@@ -204,6 +205,7 @@ class Tache:
     def _heure(s,t): return t.time()
     def _mots(s,n,x,v): return float(contient(v,x["mots"]))       # -> niveau d'alerte d'un message
     def _ensemble(s,x,N): return max(N,default=0)
+    def _sens(s,x,v): q=x["cherche"]; return texte.corrige(texte.niveau(v,(q,) if isinstance(q,str) else q,x.get("contraire",())),v,x.get("corrections"))
     def _metrique(s,x,f,l,t): return 1,np.clip((l[-1]-x["normal"])/(x["alerte"]-x["normal"]),0,1)       # -> présence, niveau d'alerte
     def lire(s,t,fin=False):
         """-> valeur de chaque entrée entre 0 et 1, et présence (1 = information reçue, 0 = on ne sait pas)"""
@@ -216,16 +218,18 @@ class Tache:
             while f and t-f[0][0]>g: f.pop(0)
             d=dt.timedelta(minutes=x.get("memoire_minutes",60) if x["type"] in("texte","mots") else x.get("fraicheur_minutes",60)); l=[v for u,v in f if t-u<=d]
             if x["type"]=="mots": M[i]=1; X[i]=s._ensemble(x,[s._mots(n,x,v) for v in l])
-            elif x["type"]=="texte": M[i]=1; q=x["cherche"]; X[i]=max([(texte.fin if fin else texte.rapide)(v,z) for v in l for z in([q] if isinstance(q,str) else q)],default=0)   # aucun message = rien à signaler
+            elif x["type"]=="texte": M[i]=1; q=x["cherche"]; q=[q] if isinstance(q,str) else q; X[i]=max([max(texte.fin(v,z) for z in q) if fin else s._sens(x,v) for v in l],default=0)   # aucun message = rien à signaler
             elif l: M[i],X[i]=s._metrique(x,f,l,t)
         return X,M
     def _regle(s,t):
         (mode,cs),=s.c["regle"].items(); r=[]
         for c in cs:
+            if s.c["entrees"][c["entree"]]["type"]!="metrique": r.append(s._condition(c,cs,mode,t)); continue
             f=s.flux[c["entree"]]; d=dt.timedelta(minutes=c.get("pendant_minutes",0)); ok=lambda v:OPS[c["si"]](v,c["valeur"]); k=len(f)
             while k and ok(f[k-1][1]): k-=1
             r.append(k<len(f) and t-f[k][0]>=d)              # vrai sans interruption depuis assez longtemps
         return (all if mode=="toutes" else any)(r)
+    def _condition(s,c,cs,mode,t): return OPS[c["si"]](float(s.journal[len(s.journal)-1]["X"][s.noms.index(c["entree"])]),c["valeur"])       # hors métriques : le niveau, de 0 à 1
     def _avis(s,X,M): return s.reseau.score(X,M,s.importances,s.sensibilite)
     def regler(s,sensibilite=None,importances=None,valeurs=None):
         """Réglages manuels, à tout moment : ce sont des entrées, les poids ne bougent pas."""

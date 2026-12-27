@@ -31,3 +31,6 @@ button.lien{border:0;background:none;padding:6px 0;min-height:36px;text-decorati
 @media(max-width:600px){#entrees .jj{display:none}#entrees .val{max-width:170px;white-space:normal}}
 #manuels .cur,#reglages .grille .cur{grid-template-columns:minmax(0,1fr) minmax(0,130px) 5em}
 #v-suivi #compte{margin-top:28px}#etapes li{line-height:1.35}
+#edition textarea[data-c]{font-size:15px}#edition .cmd .lien{margin-right:18px}.meme:empty{display:none}.meme{margin:-6px 0 12px}.bilan{margin:6px 0 0;max-width:62ch}#comparaison table{width:100%;max-width:820px}#comparaison tr.mieux td{font-weight:700}#comparaison td,#comparaison th{padding-right:18px}.ecarts li{margin-bottom:8px}.ecarts small{color:var(--doux);display:block;font-size:14px}.niveau{display:grid;grid-template-columns:minmax(0,180px) minmax(60px,220px) 5em;gap:14px;align-items:center;margin:6px 0}
+#edition #f-essai{margin:14px 0 0;max-width:none}#edition [hidden]{display:none!important}#entrees .lien{min-height:28px;padding:0 0 0 8px;font-size:14px}#v-variantes .cas>li{align-items:flex-start}#a-claude{margin-top:18px}#v-variantes pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#comparaison{margin-top:18px}

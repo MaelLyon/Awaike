@@ -37,7 +37,7 @@ Dans le tableau de bord (« Nouvelle veille », avec des modèles), dans le code
 |---|---|---|
 | `metrique` | `normal`, `alerte`, `fraicheur_minutes` | un nombre |
 | `mots` | `mots` (débuts de mots ou expressions), `memoire_minutes` | un texte |
-| `texte` | `cherche` (phrases dont on cherche le sens), `memoire_minutes` | un texte ; demande `pip install "awaike[texte]"` |
+| `texte` | `cherche` (phrases dont on cherche le sens), `contraire` (phrases de sens opposé), `memoire_minutes` | un texte ; demande `pip install "awaike[texte]"` |
 | `heure` | `plage`, ex. `"20:00-07:00"` | rien |
 | `manuel` | `valeur` de 0 à 1 | un réglage, ex. « maintenance en cours » |
 
@@ -55,12 +55,39 @@ Pour des `mots`, `nombre: 3` demande trois messages avant l'alerte pleine.
 
 `mots` ne comprend pas le sens : « lent » trouve aussi « le problème de lenteur est réglé ». Les réponses « inutile » limitent l'effet de ces erreurs.
 
+### Plusieurs mesures sur un même message
+
+Les entrées `mots` et `texte` qui portent le même `message` lisent le même texte. On l'envoie une fois, sous ce nom, et une seule source suffit :
+
+```yaml
+entrees:
+  colère:  {type: texte, message: tickets, cherche: [...], contraire: [...]}
+  urgence: {type: texte, message: tickets, cherche: [...], contraire: [...]}
+  presse:  {type: mots, message: tickets, mots: [presse hydraulique]}
+```
+
+`{"valeurs": {"tickets": "La presse est à l'arrêt, venez vite !"}}` donne trois niveaux de 0 à 1 au réseau. Ils viennent toujours d'un seul et même message : la colère de l'un n'est pas mélangée à l'urgence d'un autre.
+
+- **Mesures prêtes** : colère, urgence, satisfaction, envie de partir (`awaike/sens.py`, `GET /sens`). Pour un autre sens, écrire une dizaine de phrases types et autant de phrases contraires.
+- **Un nom de machine, de produit ou de client se cherche avec `mots`**, pas avec `texte` : pour le sens, un compresseur et une presse se ressemblent.
+- **Corriger** : « Ce n'en est pas », dans Suivi, vaut pour ce message et ceux qui lui ressemblent beaucoup, pas au-delà (40 corrections au plus par mesure).
+- Les mots d'un message partagé ne sont pas ajustés par « utile / inutile », sauf avec `apprend: true`.
+
 ### Règle
 
 ```yaml
 decision: regle
 regle: {toutes: [{entree: ping, si: "==", valeur: 0, pendant_minutes: 20}]}    # ou « une »
 ```
+
+Avec le réseau, **un seul indice fort peut suffire** à réveiller. Pour exiger colère **et** urgence **et** telle machine, choisir « Tous à la fois » dans l'éditeur, ou écrire :
+
+```yaml
+decision: regle
+regle: {toutes: [{entree: colère, si: ">", valeur: 0.5}, {entree: urgence, si: ">", valeur: 0.5}, {entree: presse, si: ">", valeur: 0.5}]}
+```
+
+Pour une `metrique`, `valeur` est la vraie valeur ; pour les autres indices, leur niveau de 0 à 1. Les conditions sur un message partagé doivent être vraies pour un seul et même message. Une règle n'apprend pas des réponses.
 
 ## Alimenter
 
@@ -87,6 +114,20 @@ Les réveils ne montrent que les fausses alertes. Pour découvrir les **besoins 
 Un LLM peut aussi corriger le réseau par une consigne vérifiée : `POST /veilles/{nom}/consignes`, `{"quand": {"tickets": [0.5, 1], "latence": [0, 0.3]}, "reveil": false, "raison": "plaintes isolées"}`.
 
 Les réglages (importance, sensibilité, valeur) sont des entrées du réseau, jamais ses poids : les changer ne demande aucun entraînement et n'efface rien. Avant de les appliquer, le tableau de bord rejoue les dernières évaluations et montre ce qui aurait changé (`POST /veilles/{nom}/rejouer`).
+
+## Essayer des variantes
+
+Une variante est une autre configuration de la même veille. Elle reçoit les mêmes données, note ce qu'elle aurait fait, et ne prévient personne. Cinq au plus par veille.
+
+- **Créer** : onglet Variantes, ou « Tester en parallèle » dans Réglages. Elle ne lit que ce que la veille reçoit déjà.
+- **Comparer en direct** : réveils, vrais besoins vus, réveils inutiles, face à la configuration en service. Quand une variante se serait réveillée seule, l'onglet demande s'il le fallait.
+- **Comparer sur le passé** : sur les données reçues, ou un fichier CSV. Toutes les configurations partent d'un réseau neuf et apprennent des réponses dans l'ordre, sans voir la suite.
+- **Mettre en service** : l'ancienne configuration devient une variante, pour pouvoir revenir. Si les indices changent, la veille prend le réseau de la variante, entraîné sur le passé, et la liste des réveils repart de zéro.
+- **Avec un LLM** : l'adresse de l'atelier lui permet de lire, créer et comparer. Il ne peut retirer que ses variantes, et ne peut rien mettre en service.
+
+Une variante qui a les mêmes indices partage le réseau en service. Sinon elle a le sien.
+
+**Vie privée** : pour rejouer le passé, le service garde ce que chaque veille reçoit, messages compris, dans `recu.jsonl` : 30 jours et 10 000 réceptions au plus, sur la machine du service. Supprimer la veille déplace ses fichiers dans `veilles_supprimees`. L'adresse de l'atelier donne accès à des extraits de ces messages : la traiter comme un mot de passe.
 
 ## Limites
 

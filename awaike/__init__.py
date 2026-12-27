@@ -10,7 +10,7 @@ import asyncio, importlib, os, sys, threading, time
 
 _ICI = os.path.dirname(os.path.abspath(__file__))
 _BASE = _ICI if os.path.isdir(os.path.join(_ICI, "debat")) else os.path.dirname(_ICI)      # installé avec pip, ou lancé depuis le dépôt
-_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "lexique", "assistant", "branchements", "texte", "simulation")
+_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "variantes", "lexique", "sens", "assistant", "branchements", "texte", "simulation")
 
 
 def _charger():
@@ -105,6 +105,7 @@ class Veille:
     def brancher(s, entree, fonction, toutes_les_minutes=1):
         """Ta fonction est appelée régulièrement ; elle rend une valeur, une liste de textes, ou None s'il n'y a rien de neuf."""
         v = s.awaike.service.veilles[s.nom]
+        entree = next(iter(_M["veilles"].cibles(v.c["entrees"], entree)), entree)          # un message partagé se branche une fois
         if v.c["entrees"].get(entree, {}).get("type") not in ("metrique", "mots", "texte"):
             raise Refus(f"« {entree} » n'est pas une entrée qui reçoit des données")
         with s.awaike.service.verrou:
@@ -122,6 +123,28 @@ class Veille:
     def passe(s, csv, garder=False):
         """Rejoue un tableau CSV du passé (date;entrée;…) : combien de réveils ? garder=True : la veille neuve démarre avec ce passé."""
         return s._appel("passe", {"texte": csv, "garder": garder})
+
+    def essayer(s, nom, changements=None, config=None, note=""):
+        """Une variante en parallèle, qui ne prévient personne, ex. essayer("moins sensible", {"sensibilite": 0.3}) -> son id"""
+        return s._appel("variantes", {"nom": nom, "changements": changements, "config": config, "note": note})["variante"]
+
+    def variantes(s):
+        """Ce que chaque variante aurait fait depuis sa création, et les moments où elle n'est pas d'accord avec la veille."""
+        return s.awaike._appel("GET", f"/veilles/{s.nom}/variantes")
+
+    def comparer(s, csv=None):
+        """Rejoue le passé reçu (ou un CSV) avec chaque configuration, et attend le résultat."""
+        return s.awaike.service.comparer(s.nom, csv, attendre=True)
+
+    def adopter(s, variante):
+        return s._appel(f"variantes/{variante}/adopter", {})
+
+    def retirer(s, variante):
+        s.awaike._appel("DELETE", f"/veilles/{s.nom}/variantes/{variante}")
+
+    def corriger_mesure(s, entree, texte, oui):
+        """« Ce message est (ou n'est pas) de la colère » -> le nouveau niveau de cette mesure"""
+        return s._appel("mesures", {"entree": entree, "texte": texte, "oui": oui})["niveau"]
 
     def pause(s, oui=True):
         s._appel("reglages", {"pause": oui})

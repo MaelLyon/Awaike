@@ -49,6 +49,8 @@ awaike.fermer()
 
 - `veille.regler(sensibilite=0.7, importances={"latence": 0.9}, valeurs={"maintenance": 1})`, `veille.etat()`, `veille.supprimer()`.
 - `veille.brancher("stock", ma_fonction, toutes_les_minutes=10)`, `veille.rejouer(sensibilite=0.3)`, `veille.pause()`, `veille.oubli()`, `veille.passe(csv)`.
+- `veille.essayer("Plus tôt", {"sensibilite": 0.8})`, `veille.variantes()`, `veille.comparer()`, `veille.adopter(id)`, `veille.retirer(id)` : voir [les variantes](VEILLES.md#essayer-des-variantes).
+- `veille.corriger_mesure("colère", texte, False)` : ce message n'est pas de la colère.
 - `awaike.tableau()` ouvre le tableau de bord du programme et rend son adresse.
 - Une demande incorrecte lève `awaike.Refus`.
 - Module débats : `awaike.creer_partie(agents)`, puis `partie.debattre(faire_parler)` ou `await partie.debattre_async(faire_parler)`.

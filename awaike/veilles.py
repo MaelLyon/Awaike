@@ -1,12 +1,12 @@
 """Le cœur d'Awaike : des veilles vivantes. Une veille décrit un besoin et des sources ; elle reçoit des données, décide seule
 s'il faut réveiller un LLM, une application ou un workflow, puis apprend des réponses « utile » ou « inutile ».
 Le réseau, les règles et la validation viennent de poc_taches/veille.py."""
-import copy, csv, datetime as dt, hashlib, hmac, importlib.util, json, math, os, re, secrets, shutil, sys, threading, time
+import collections, copy, csv, datetime as dt, hashlib, hmac, importlib.util, json, math, os, re, secrets, shutil, sys, threading, time, weakref
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
 import numpy as np
-import assistant, branchements, lexique, simulation, veille
+import assistant, branchements, lexique, sens, simulation, texte, veille
 from moteur import Refus
 
 ENTREES_MAX, VEILLES_MAX, HISTORIQUE, REVEILS = 12, 50, 300, 50
@@ -15,6 +15,9 @@ PASSE_MAX = 10000                       # lignes d'un fichier du passé
 OUBLI = 60                              # minutes autour du moment indiqué pour un réveil manqué
 MESURES = ("valeur", "variation", "inhabituel", "prevision")
 GARDE = {"metrique": 5000, "texte": 200, "mots": 1000}
+ARCHIVE, ARCHIVE_JOURS = 10000, 30       # réceptions gardées pour rejouer le passé avec une autre configuration
+MESSAGES = ("mots", "texte")
+RECUES = ("metrique", *MESSAGES)
 MAINTENANT = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)      # heures internes en UTC
 
 
@@ -23,6 +26,35 @@ EPOQUE = dt.datetime(1970, 1, 1)
 
 def epoque(t):
     return round(t.replace(tzinfo=dt.timezone.utc).timestamp(), 2)
+
+
+def racine(E, n):
+    """Le message que lit une entrée : le sien, ou celui qu'elle partage avec d'autres mesures."""
+    return E[n].get("message", n) if n in E else n
+
+
+def cibles(E, cle):
+    """Les entrées nourries par une donnée arrivée sous ce nom d'entrée, ou de message partagé."""
+    r = racine(E, cle)
+    return [n for n, x in E.items() if x["type"] in RECUES and (n == cle or racine(E, n) == r)]
+
+
+def cles(E, r):
+    """Tous les noms sous lesquels cette donnée est connue, le plus général d'abord."""
+    return [r] + [n for n in cibles(E, r) if n != r]
+
+
+def _phrases(n, x):
+    for k in ("cherche", "contraire"):
+        L = x.get(k, [])
+        L = [L] if isinstance(L, str) else L
+        if not isinstance(L, list) or len(L) > 40 or not all(isinstance(z, str) and z.strip() and len(z) <= 1000 for z in L):
+            raise Refus(f"{n} : « {k} » doit être une liste de 40 phrases au plus, de 1000 caractères chacune")
+        if k in x:
+            x[k] = L
+    C = x.get("corrections", {})
+    if not isinstance(C, dict) or len(C) > 40 or not all(0 < len(k) <= 1000 and isinstance(v, bool) for k, v in C.items()):
+        raise Refus(f"{n} : « corrections » associe 40 messages au plus à true ou false")
 
 
 def verifier(cfg, saas=False):
@@ -54,7 +86,18 @@ def verifier(cfg, saas=False):
         raise Refus("« couches » : 3 couches de 64 neurones au plus")
     if any(x["type"] == "texte" for x in E.values()) and not importlib.util.find_spec("sentence_transformers"):
         raise Refus("les entrées « texte » demandent des modèles de langue locaux (pip install \"awaike[texte]\") ; « mots » fonctionne sans")
+    sources = [racine(E, n) for n, x in E.items() if "source" in x]
+    if len(sources) != len(set(sources)):
+        raise Refus("des mesures d'un même message ne peuvent avoir qu'une source en tout")
     for n, x in E.items():
+        if x["type"] == "texte":
+            _phrases(n, x)
+        if "message" in x and (x["type"] not in MESSAGES or not isinstance(x["message"], str) or not 0 < len(x["message"]) <= 60):
+            raise Refus(f"{n} : « message » (60 caractères au plus) est le nom d'un message lu par plusieurs mesures « mots » ou « texte »")
+        if "message" in x and x["message"] in E and E[x["message"]]["type"] not in MESSAGES:
+            raise Refus(f"{n} : « {x['message']} » n'est pas une entrée de messages")
+        if "apprend" in x and (x["type"] != "mots" or not isinstance(x["apprend"], bool)):
+            raise Refus(f"{n} : « apprend » doit être true ou false, pour des mots")
         if x.get("mesure", "valeur") not in MESURES or (x["type"] != "metrique" and "mesure" in x):
             raise Refus(f"{n} : « mesure » doit être {', '.join(MESURES)}, pour une métrique")
         if "nombre" in x and (x["type"] != "mots" or isinstance(x["nombre"], bool) or not isinstance(x["nombre"], int) or not 1 <= x["nombre"] <= 20):
@@ -107,8 +150,8 @@ def lire_passe(texte, cfg):
     sep = max(";\t,", key=L[0].count)
     R = list(csv.reader(L, delimiter=sep))
     slug = lambda z: re.sub(r"[^a-z0-9]+", "_", veille.simple(z)).strip("_")
-    E = {n: x for n, x in cfg["entrees"].items() if x["type"] in ("metrique", "mots", "texte")}
-    noms = {slug(n): n for n in E}
+    E = {racine(cfg["entrees"], n): x for n, x in cfg["entrees"].items() if x["type"] in RECUES}       # une colonne par message partagé
+    noms = {**{slug(n): racine(cfg["entrees"], n) for n, x in cfg["entrees"].items() if x["type"] in RECUES}, **{slug(n): n for n in E}}
     colonnes = {i: noms[slug(c)] for i, c in enumerate(R[0]) if i and slug(c) in noms}
     if not colonnes and len(E) == 1 and len(R[0]) == 2:
         colonnes = {1: next(iter(E))}
@@ -167,10 +210,18 @@ class Journal:
         return [s.lignes[i] for i in range(max(depuis + 1, s.total - n, 0), s.total) if i in s.lignes]
 
 
+def forme(c):
+    """Ce qui oblige à un autre réseau quand on le change."""
+    return [(n, x["type"], x.get("effet", "hausse")) for n, x in c["entrees"].items()], c["decision"], c.get("couches", "auto")
+
+
 class Veille(veille.Tache):
     tous_les = 5
     apprend_mots = saisons = True                           # débrayables, pour mesurer ce que chacun apporte (recherche/banc.py)
-    def __init__(s, cfg, dossier=None, essai=False, saas=False):
+
+    def __init__(s, cfg, dossier=None, essai=False, saas=False, ombre=False):
+        s.ombre, s.variantes, s.infos, s.comparaison = ombre, {}, {}, None      # variantes : les mêmes données, d'autres réglages, et personne de prévenu
+        s.quand, s.recu, s.choisis = [], collections.deque(maxlen=ARCHIVE), {}
         s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
         s.vus = None
         s.lexiques, s.textes = {}, {}                       # mots appris ; messages présents lors des cas jugés
@@ -181,6 +232,9 @@ class Veille(veille.Tache):
             s._relire()
             s._relire_donnees()
             s._garder_config()
+            if not ombre:
+                s._relire_archive()
+                s._relire_variantes()
 
     nom = property(lambda s: s.c["tache"])
 
@@ -194,8 +248,72 @@ class Veille(veille.Tache):
                 json.dump(s.c, f, ensure_ascii=False, indent=1)
             os.replace(s._f("config.json.tmp"), s._f("config.json"))
 
+    def _archiver(s, t, d):
+        """Ce qui a été reçu, tel quel, pour pouvoir rejouer le passé avec d'autres réglages."""
+        if s.essai or s.ombre:
+            return
+        s.recu.append((t, d))
+        if s.dossier:
+            with open(os.open(s._f("recu.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf8") as f:
+                f.write(json.dumps([(t - EPOQUE).total_seconds(), d], ensure_ascii=False) + "\n")      # sans arrondi : une réponse ne doit pas passer avant sa donnée
+
+    def _relire_archive(s):
+        if not os.path.exists(s._f("recu.jsonl")):
+            return
+        limite, n = MAINTENANT() - dt.timedelta(days=ARCHIVE_JOURS), 0
+        with open(s._f("recu.jsonl"), encoding="utf8") as f:
+            for l in f:
+                n += 1
+                try:
+                    t, d = json.loads(l)
+                except ValueError:                          # ligne coupée par un arrêt brutal
+                    continue
+                t = EPOQUE + dt.timedelta(seconds=t)
+                if t >= limite:
+                    s.recu.append((t, d))
+        if n > len(s.recu):
+            s._refaire_archive()
+
+    def _refaire_archive(s):
+        if s.dossier:
+            with open(os.open(s._f("recu.jsonl.tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf8") as f:
+                f.writelines(json.dumps([(t - EPOQUE).total_seconds(), d], ensure_ascii=False) + "\n" for t, d in s.recu)
+            os.replace(s._f("recu.jsonl.tmp"), s._f("recu.jsonl"))
+
+    def purger(s, t):
+        """Au-delà de 30 jours, ou deux fois trop long, le fichier est réécrit."""
+        limite, n = t - dt.timedelta(days=ARCHIVE_JOURS), len(s.recu)
+        while s.recu and s.recu[0][0] < limite:
+            s.recu.popleft()
+        if len(s.recu) < n or s.dossier and os.path.exists(s._f("recu.jsonl")) and s.compte_archive() > 2 * ARCHIVE:
+            s._refaire_archive()
+
+    def compte_archive(s):
+        with open(s._f("recu.jsonl"), "rb") as f:
+            return sum(1 for _ in f)
+
+    def _relire_variantes(s):
+        base = s._f("variantes")
+        for id in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+            d = os.path.join(base, id)
+            try:
+                with open(os.path.join(d, "variante.json"), encoding="utf8") as f:
+                    infos = json.load(f)
+                with open(os.path.join(d, "config.json"), encoding="utf8") as f:
+                    c = Veille(json.load(f), d, saas=s.saas, ombre=True)
+                c.infos = infos
+                s.variantes[id] = c
+            except Exception as e:                          # une variante abîmée n'empêche pas la veille de tourner
+                print(f"variante « {id} » de « {s.nom} » non chargée : {e}", file=sys.stderr)
+        f = s._f("comparaison.json")
+        if os.path.exists(f):
+            with open(f, encoding="utf8") as g:
+                s.comparaison = json.load(g)
+
     def garder_donnees(s):
         """Les dernières données reçues et la mémoire des sources : une mise à jour du service ne remet pas la veille à zéro."""
+        for c in s.variantes.values():
+            c.garder_donnees()
         if s.dossier and s.modifiee:
             s.modifiee = False
             with open(s._f("donnees.json.tmp"), "w", encoding="utf8") as f:
@@ -240,8 +358,11 @@ class Veille(veille.Tache):
                 s.journal.precieuses.add(e["id"])
                 s.journal.append(e)
                 s.journal.total = max(total, e["id"] + 1)
+                if d["genre"] == "temoin":                  # une variante a réveillé ici : la question peut encore être posée
+                    continue
                 if d["genre"] == "reveil":
                     s.dernier = e["t"]
+                    s.quand.append(e["t"])
                     s.reveils.append({**d["dossier"], "envoi": d.get("envoi")})
                 else:
                     s.retours[d["id"]] = (d["utile"], d["auteur"])
@@ -289,7 +410,57 @@ class Veille(veille.Tache):
         return v
 
     def _mots(s, n, x, texte):
-        return lexique.niveau(texte, x["mots"], s.lexiques.get(n))
+        return lexique.niveau(texte, x["mots"], s.lexiques.get(n) if s._apprend(x) else None)
+
+    @staticmethod
+    def _apprend(x):
+        """Plusieurs mesures d'un même message ne doivent pas toutes apprendre la même chose : chacune garde son sens."""
+        return x["type"] == "mots" and x.get("apprend", "message" not in x)
+
+    def _niveau(s, n, x, m):
+        return s._mots(n, x, m) if x["type"] == "mots" else s._sens(x, m)
+
+    def lire(s, t, fin=False):
+        """Les mesures d'un même message vont ensemble : la colère de l'un ne s'ajoute pas à l'urgence d'un autre. Le message le plus parlant est retenu."""
+        X, M = super().lire(t, fin)
+        E, groupes = s.c["entrees"], {}
+        for i, (n, x) in enumerate(E.items()):
+            if x["type"] in MESSAGES and x.get("nombre", 1) == 1:
+                groupes.setdefault(racine(E, n), []).append((i, n, x))
+        s.choisis = {}
+        for r, G in groupes.items():
+            if len(G) < 2 or not s.reseau or fin:
+                continue
+            L = {}
+            for i, n, x in G:
+                d = dt.timedelta(minutes=x.get("memoire_minutes", 60))
+                for u, m in s.flux[n]:
+                    if t - u <= d:
+                        L.setdefault((u, m), np.zeros(len(X)))[i] = s._niveau(n, x, m)
+            if not L:
+                continue
+            Z = np.tile(X, (len(L), 1))
+            for i, *_ in G:
+                Z[:, i] = [v[i] for v in L.values()]
+            P = s.reseau._avant(s.reseau.p, s.reseau.entree(Z, np.tile(M, (len(L), 1)), np.tile(s.importances, (len(L), 1)), np.full(len(L), s.sensibilite)))[1]
+            k = max(range(len(L)), key=lambda k: (round(float(P[k]), 4), Z[k].sum(), k))
+            X, s.choisis[r] = Z[k], list(L)[k][1]
+        return X, M
+
+    def _condition(s, c, cs, mode, t):
+        """« Toutes » : les conditions sur un même message doivent être vraies pour un seul et même message."""
+        E, r = s.c["entrees"], racine(s.c["entrees"], c["entree"])
+        seule = lambda z: E[z["entree"]]["type"] in MESSAGES and E[z["entree"]].get("nombre", 1) == 1 and racine(E, z["entree"]) == r
+        vraie = lambda z, niveau: veille.OPS[z["si"]](niveau, z["valeur"])
+        G = [z for z in cs if seule(z)]
+        if mode != "toutes" or not seule(c) or all(vraie(z, 0) for z in G):     # « aucun message de ce genre » se lit sur l'ensemble
+            return super()._condition(c, cs, mode, t)
+        L = [m for z in G for u, m in s.flux[z["entree"]] if t - u <= dt.timedelta(minutes=E[z["entree"]].get("memoire_minutes", 60))]
+        for m in reversed(list(dict.fromkeys(L))):
+            if all(vraie(z, s._niveau(z["entree"], E[z["entree"]], m)) for z in G):
+                s.choisis[r] = m
+                return True
+        return False
 
     def _ensemble(s, x, niveaux):
         """« nombre » messages francs font une alerte pleine ; en dessous, le niveau reste bas (1 sur 2 : 25 %). Un seul suffit par défaut."""
@@ -303,27 +474,48 @@ class Veille(veille.Tache):
         """{entrée: valeur} -> (évaluation, réveil ou None)"""
         if not isinstance(valeurs, dict) or not valeurs:
             raise Refus("« valeurs » doit ressembler à {\"latence\": 120}")
+        E, recu = s.c["entrees"], {}
         for n, v in valeurs.items():
-            genre = s.c["entrees"].get(n, {}).get("type")
+            qui = [n] if n in E else cibles(E, n)
+            genre = E[qui[0]]["type"] if qui else None
             if genre is None:
-                raise Refus(f"entrée inconnue « {n} » ; connues : {', '.join(s.noms)}")
+                raise Refus(f"entrée inconnue « {n} » ; connues : {', '.join(dict.fromkeys(racine(E, z) for z in s.noms))}")
             if genre in ("heure", "manuel"):
                 raise Refus(f"« {n} » ne reçoit pas de données ({genre})" + (" : utiliser /reglages" if genre == "manuel" else ""))
             if genre == "metrique" and not (isinstance(v, (int, float)) and math.isfinite(v)):
                 raise Refus(f"« {n} » attend un nombre")
             if genre != "metrique" and not (isinstance(v, str) and v.strip() and len(v) <= 5000):
                 raise Refus(f"« {n} » attend un texte de 5000 caractères au plus")
+            recu.setdefault(racine(E, n), []).append(float(v) if genre == "metrique" else v)
         t = t or MAINTENANT()
-        for n, v in valeurs.items():
-            s.recevoir(t, n, float(v) if s.c["entrees"][n]["type"] == "metrique" else v)
-            f = s.flux[n]
-            if len(f) > 8000 and s.c["entrees"][n].get("mesure") == "inhabituel":      # quatre semaines d'habitudes : au-delà de deux jours, une valeur toutes les dix minutes suffit
-                recent = t - dt.timedelta(days=2)
-                anciens = {int((u - EPOQUE).total_seconds() // 600): (u, z) for u, z in f if u < recent}
-                f[:] = [*anciens.values(), *(e for e in f if e[0] >= recent)]
-            del f[:-(10000 if s.c["entrees"][n].get("mesure") == "inhabituel" else GARDE[s.c["entrees"][n]["type"]])]
-        s.modifiee = True
+        for i in range(max(map(len, recu.values()))):       # un même message donné sous deux noms ne compte qu'une fois
+            d = {r: L[i] for r, L in recu.items() if i < len(L) and L[i] not in L[:i]}
+            if d:
+                s._archiver(t, d)
+                s.nourrir(t, d)
+                for c in s.variantes.values():
+                    c.nourrir(t, {k: v for r, v in d.items() for k in cles(E, r)}, 1)
         return s.battre(t)
+
+    def nourrir(s, t, d, alias=False):
+        """{entrée ou message partagé: valeur}. « alias » : les noms viennent d'une autre configuration, chacune ne prend que ce qu'elle connaît."""
+        E, fait = s.c["entrees"], set()
+        for cle, v in d.items():
+            for n in cibles(E, cle):
+                if alias and (n in fait or isinstance(v, str) != (E[n]["type"] != "metrique")):
+                    continue
+                fait.add(n)
+                s._ranger(t, n, v)
+        s.modifiee = True
+
+    def _ranger(s, t, n, v):
+        s.recevoir(t, n, v)
+        f = s.flux[n]
+        if len(f) > 8000 and s.c["entrees"][n].get("mesure") == "inhabituel":      # quatre semaines d'habitudes : au-delà de deux jours, une valeur toutes les dix minutes suffit
+            recent = t - dt.timedelta(days=2)
+            anciens = {int((u - EPOQUE).total_seconds() // 600): (u, z) for u, z in f if u < recent}
+            f[:] = [*anciens.values(), *(e for e in f if e[0] >= recent)]
+        del f[:-(10000 if s.c["entrees"][n].get("mesure") == "inhabituel" else GARDE[s.c["entrees"][n]["type"]])]
 
     def battre(s, t=None):
         """Réévalue maintenant : une absence de nouvelles, une durée ou une heure peuvent suffire à changer l'avis."""
@@ -334,14 +526,37 @@ class Veille(veille.Tache):
             s.journal.append(l)
             return s._ligne(l), None
         l = s.evaluer(t)
+        if s._battre_variantes(t) and not s.nouveau:
+            s.journal.precieuses.add(l["id"])
+            s._ecrire("temoin", l)
         if s.nouveau:
             r = {**s.nouveau, "quand": l["t"].replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(s.c.get("fuseau", "Europe/Paris"))).isoformat(timespec="seconds"), "t": epoque(l["t"]), "score": l["score"] and round(l["score"], 3), "pourquoi": s.pourquoi(l), "raisons": s.raisons(l), "envoi": None}
             s.reveils.append(r)
             del s.reveils[:-REVEILS]
+            s.quand.append(l["t"])
+            del s.quand[:-5000]
             s.journal.precieuses.add(l["id"])
             s._ecrire("reveil", l, dossier=r)
             return s._ligne(l), r
         return s._ligne(l), None
+
+    def pareille(s, mere):
+        """Mêmes entrées, même décision : elle partage alors le réseau de la veille en service, comme si on l'avait adoptée."""
+        return forme(s.c) == forme(mere.c)
+
+    def _battre_variantes(s, t):
+        """-> au moins une variante aurait réveillé maintenant"""
+        r = False
+        for c in s.variantes.values():
+            try:
+                if c.reseau and s.reseau and c.pareille(s):
+                    if c.reseau.couches != s.reseau.couches:
+                        c.reseau.tailler(s.reseau.couches)
+                    c.reseau.p, c.lexiques, c.version = s.reseau.p, s.lexiques, s.version
+                r = c.battre(t)[1] is not None or r
+            except Exception as e:                          # un essai raté ne doit jamais gêner la veille en service
+                print("variante", c.infos.get("nom"), "de", s.nom, ":", repr(e), file=sys.stderr)
+        return r
 
     def pourquoi(s, l):
         """Pour chaque indice qui compte : ce que serait le besoin de réveil sans lui."""
@@ -355,7 +570,16 @@ class Veille(veille.Tache):
         P = [p["entree"] for p in s.pourquoi(l) if abs(l["score"] - p["sans"]) > 0.08]
         if not P or l["etat"] in ("réveil", "déjà signalé"):        # plusieurs indices forts : en enlever un seul ne change rien
             P += [n for i, n in enumerate(s.noms) if l["X"][i] * l["M"][i] > 0.5 and s.c["entrees"][n].get("effet") != "baisse" and n not in P]
-        return [s._raconter(n, l["t"]) for n in P[:3]]
+        E, R, faits = s.c["entrees"], [], set()
+        for n in P:                                         # plusieurs mesures du même message : une seule phrase
+            m = s.choisis.get(racine(E, n))
+            if m is None:
+                R.append(s._raconter(n, l["t"]))
+            elif racine(E, n) not in faits:
+                faits.add(racine(E, n))
+                noms = [branchements.clair(z) for z in P if racine(E, z) == racine(E, n) and E[z].get("effet") != "baisse"] or [branchements.clair(n)]
+                R.append(f"{', '.join(noms)} : « {m[:200]} ».")
+        return R[:3]
 
     def _raconter(s, n, t):
         x, f, nom = s.c["entrees"][n], s.flux[n], branchements.clair(n)
@@ -369,7 +593,7 @@ class Veille(veille.Tache):
         if x["type"] != "metrique":
             d = dt.timedelta(minutes=x.get("memoire_minutes", 60))
             L = [v for u, v in f if t - u <= d] or [f[-1][1]]
-            v = max(reversed(L), key=lambda z: s._mots(n, x, z)) if x["type"] == "mots" else L[-1]
+            v = max(reversed(L), key=lambda z: s._niveau(n, x, z))
             autres = sum(s._mots(n, x, z) > 0.5 for z in L) - 1 if x["type"] == "mots" else 0
             return f"{nom} : « {v[:200]} »" + (f" et {autres} autre{'s' * (autres > 1)}" if autres > 0 else "") + f".{retient}"
         v, m = f[-1][1], x.get("mesure", "valeur")
@@ -447,8 +671,17 @@ class Veille(veille.Tache):
         s.journal.precieuses.add(id)
         s.textes.setdefault(id, s._messages(s.journal[id]["t"]))
         s._ecrire("retour", s.journal[id], utile=utile, auteur=auteur, textes=s.textes[id])
+        for c in s.variantes.values():
+            c.juger_comme(s, s.journal[id]["t"], utile, auteur)
         oui, non = s._comptes()
         return s.apprendre() if s.reseau and min(oui, non) >= 2 and oui + non >= A_PARTIR_DE and (oui + non) % s.tous_les == 0 else False
+
+    def juger_comme(s, mere, t, utile, auteur):
+        """Une variante d'une autre forme a son propre réseau : elle apprend des mêmes réponses."""
+        if not s.pareille(mere):
+            l = next((l for l in reversed(s.journal.lignes.values()) if l["t"] == t), None)
+            if l:
+                s.juger(l["id"], utile, auteur)
 
     def oubli(s, quand, auteur="responsable"):
         """« Tu aurais dû me réveiller vers telle heure » : le cas le plus parlant de ce moment devient un vrai besoin."""
@@ -468,7 +701,7 @@ class Veille(veille.Tache):
         """Ce que la veille avait sous les yeux à cet instant."""
         r = {}
         for n, x in s.c["entrees"].items():
-            if x["type"] == "mots":
+            if s._apprend(x):
                 d = dt.timedelta(minutes=x.get("memoire_minutes", 60))
                 L = [v for u, v in s.flux[n] if dt.timedelta(0) <= t - u <= d][-10:]
                 if L:
@@ -486,7 +719,7 @@ class Veille(veille.Tache):
         exemples = lambda n, sauf=None: [(z, s.retours[i][0], 1 / len(T[n]) if s.retours[i][0] else 1.0) for i, T in s.textes.items() if i in s.retours and n in T and plis[i] != sauf for z in T[n]]
         lexiques = {}
         for j, (n, x) in enumerate(s.c["entrees"].items()):
-            if x["type"] != "mots":
+            if not s._apprend(x):
                 continue
             lexiques[n] = lexique.apprendre(exemples(n), x["mots"])
             for k in range(4):
@@ -505,10 +738,20 @@ class Veille(veille.Tache):
                 s.journal[i]["X"] = X
         if fait:
             s.lexiques = lexiques
-            if s.dossier:
-                with open(s._f(f"lexique_{s.version:03d}.json"), "w", encoding="utf8") as f:
-                    json.dump(lexiques, f, ensure_ascii=False)
+            s._garder_lexique()
         return fait
+
+    def _garder_lexique(s):
+        if s.dossier:
+            with open(s._f(f"lexique_{s.version:03d}.json"), "w", encoding="utf8") as f:
+                json.dump(s.lexiques, f, ensure_ascii=False)
+
+    def garder_version(s, n):
+        """Le réseau et les mots du moment deviennent la version n, sur disque."""
+        s.version = n
+        if s.dossier:
+            np.savez(s._f(f"{s.nom}_v{n:03d}.npz"), **s.reseau.p)
+            s._garder_lexique()
 
     def revenir(s, v):
         super().revenir(v)
@@ -542,6 +785,31 @@ class Veille(veille.Tache):
     def ajuster(s, d):
         """Réglages manuels : ce sont des entrées du réseau, ses poids ne bougent pas."""
         s.remplacer(s._reglee(d))
+        if d.get("valeurs"):                                # un interrupteur fait partie du passé, et vaut aussi pour les variantes
+            s._archiver(MAINTENANT(), {"": d["valeurs"]})
+            for c in s.variantes.values():
+                c.basculer(d["valeurs"])
+
+    def basculer(s, valeurs):
+        for n, v in valeurs.items():
+            if s.c["entrees"].get(n, {}).get("type") == "manuel":
+                s.c["entrees"][n]["valeur"] = v
+        s._garder_config()
+
+    def corriger_mesure(s, d):
+        """« Ce message-là n'est pas de la colère » : retenu pour lui et ceux qui lui ressemblent beaucoup."""
+        n, m, oui = d.get("entree"), d.get("texte"), d.get("oui")
+        x = s.c["entrees"].get(n) if isinstance(n, str) else None
+        if not x or x["type"] != "texte":
+            raise Refus("« entree » doit être une mesure de sens de cette veille")
+        if not isinstance(m, str) or not m.strip() or len(m) > 1000 or not isinstance(oui, bool):
+            raise Refus("attendu : entree, texte (1000 caractères au plus) et oui (true ou false)")
+        c = copy.deepcopy(s.c)
+        x = c["entrees"][n]
+        L = {k: v for k, v in x.get("corrections", {}).items() if k != m}
+        x["corrections"] = dict([*L.items(), (m, oui)][-40:])       # au-delà, la plus ancienne s'en va
+        s.remplacer(c)
+        return s._niveau(n, x, m)
 
     def _reglee(s, d):
         inconnus = set(d) - {"sensibilite", "importances", "valeurs", "repos_minutes", "pause"}
@@ -559,7 +827,6 @@ class Veille(veille.Tache):
     def remplacer(s, cfg):
         """Nouvelle configuration. L'apprentissage n'est gardé que si les entrées restent les mêmes."""
         cfg = verifier(cfg, s.saas)
-        forme = lambda c: ([(n, x["type"], x.get("effet", "hausse")) for n, x in c["entrees"].items()], c["decision"], c.get("couches", "auto"))
         if forme(cfg) != forme(s.c):
             raise Refus("les entrées, leur effet ou le type de décision ont changé : supprimer cette veille, ou créer la nouvelle sous un autre nom")
         for n, x in cfg["entrees"].items():
@@ -568,6 +835,7 @@ class Veille(veille.Tache):
                 s.memoires.pop(n, None)
         s.c, s.sensibilite, s.verif = cfg, cfg.get("sensibilite", 0.5), cfg.get("verification") in (True, "oui")
         s.importances = [x.get("importance", 0) for x in cfg["entrees"].values()]
+        s.vus = None
         s._garder_config()
 
     def version_en_service(s, v):
@@ -610,8 +878,23 @@ class Veille(veille.Tache):
         accord = sum((s._avis(l["X"], l["M"]) > 0.5) == v for l, v in J) / len(J) if s.reseau and J else None
         return {**s.resume(), "config": branchements.masquer(s.c), "progres": s.progres(), "historique": [s._ligne(l) for l in s.journal.derniers(HISTORIQUE, depuis)], "derniers": {n: [{"t": epoque(t), "v": v if isinstance(v, float) else v[:300]} for t, v in f[-5:]] for n, f in s.flux.items() if f},
                 "liste": [{**r, "utile": s.retours.get(r["reveil"], (None,))[0]} for r in reversed(s.reveils)], "a_relire": s.a_relire_un_peu() if s.reseau else [], "consignes": s.consignes[-20:], "pourquoi": s.pourquoi(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "raisons": s.raisons(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "mots_appris": s.mots_appris(), "vierge": s.vierge(),
+                "nourries": {n: racine(s.c["entrees"], n) for n, x in s.c["entrees"].items() if x["type"] in RECUES}, "niveaux": s.mesures(),
                 "releves": {n: {k: r.get(k) for k in ("dernier", "erreur")} for n, r in s.releves.items()},
                 "apprentissage": {"oui": oui, "non": non, "minimum": A_PARTIR_DE, "accord": accord, "version": s.version, "versions": s.toutes_versions()} if s.reseau else None}
+
+    def mesures(s):
+        """Pour chaque mesure de sens : le message qui explique son niveau (à défaut le dernier lu), à corriger au besoin."""
+        r, t = {}, MAINTENANT()
+        for n, x in s.c["entrees"].items():
+            if x["type"] == "texte" and s.flux[n]:
+                m = s.choisis.get(racine(s.c["entrees"], n))
+                if m is None:
+                    L = [v for u, v in s.flux[n] if t - u <= dt.timedelta(minutes=x.get("memoire_minutes", 60))]
+                    m = max(reversed(L), key=lambda v: s._niveau(n, x, v), default=None)
+                    if m is None or s._niveau(n, x, m) <= 0.5:
+                        m = s.flux[n][-1][1]
+                r[n] = {"texte": m[:1000], "niveau": round(s._niveau(n, x, m), 3)}
+        return r
 
     def poids(s):
         if not s.reseau:
@@ -620,12 +903,46 @@ class Veille(veille.Tache):
         return {"version": s.version, "p": js(s.reseau.p), "p0": js(s.reseau.p0) if s.version else None, "signe": s.reseau.signe.tolist()}
 
 
+def sens_disponible():
+    return bool(importlib.util.find_spec("sentence_transformers"))
+
+
+def lire_avant(v, valeurs):
+    """Le modèle de langue lit les nouveaux messages avant la prise du verrou : un long mail ne fait pas attendre les autres veilles."""
+    if v and isinstance(valeurs, dict) and any(x["type"] == "texte" for x in v.c["entrees"].values()):
+        L = [z for m in valeurs.values() if isinstance(m, str) and len(m) <= 5000 for z in texte.morceaux(m)]
+        if L:
+            texte.precharger(L)
+
+
+def essayer_mesures(d):
+    """{entrees, texte} -> le niveau de chaque mesure pour ce message. Rien n'est gardé."""
+    E, m = d.get("entrees"), d.get("texte")
+    if not isinstance(E, dict) or not isinstance(m, str) or not 0 < len(m.strip()) <= 5000:
+        raise Refus("attendu : entrees et texte (5000 caractères au plus)")
+    c = verifier({"tache": "essai", "besoin": "essai", "decision": "reseau", "sensibilite": 0.5, "reveil": "application", "entrees": {n: {**{k: v for k, v in x.items() if k != "source"}, "importance": 0.5} for n, x in E.items() if isinstance(x, dict) and x.get("type") in MESSAGES}})
+    preparer({**c, "decision": "regle"})
+    return {"niveaux": {n: round(lexique.niveau(m, x["mots"], None) if x["type"] == "mots" else texte.corrige(texte.niveau(m, x["cherche"], x.get("contraire", ())), m, x.get("corrections")), 3) for n, x in c["entrees"].items()}}
+
+
+def preparer(cfg):
+    """La partie lente, à faire hors du verrou : pré-entraînement du réseau, chargement du modèle de langue."""
+    if cfg["decision"] == "reseau":
+        veille.Reseau(cfg)                                  # remplit le cache
+    phrases = [q for x in cfg["entrees"].values() if x["type"] == "texte" for k in ("cherche", "contraire") for q in x.get(k, [])]
+    try:
+        if phrases:
+            texte.precharger(phrases + texte.BANALES)
+    except Exception as e:
+        raise Refus(f"le modèle de langue local ne se charge pas ({type(e).__name__}). Il se télécharge une fois, depuis huggingface.co")
+
+
 class Veilles:
     """Partie « veilles » d'un service : à mélanger avec Service, qui fournit verrou, compteurs et réveil des tableaux de bord."""
 
     def _init_veilles(s):
         s.veilles, s.ferme, s.horloge, s.essai_en_cours, s.client, s.adresse = {}, False, None, False, "-", os.environ.get("AWAIKE_ADRESSE", "").rstrip("/")
-        s.lectures, s.envois = ThreadPoolExecutor(4), ThreadPoolExecutor(4)
+        s.lectures, s.envois, s.purge, s.atelier = ThreadPoolExecutor(4), ThreadPoolExecutor(4), weakref.WeakKeyDictionary(), threading.Lock()
         s.secret = secrets.token_bytes(32)
         if s.dossier:
             f = os.path.join(s.dossier, "secret")
@@ -646,6 +963,16 @@ class Veilles:
                     print(f"veille « {nom} » non chargée : {e}", flush=True)
         if s.veilles:
             s._lancer_horloge()
+        for v in s.veilles.values():
+            if any(x["type"] == "texte" for x in v.c["entrees"].values()):
+                threading.Thread(target=lambda c=v.c: s._prechauffer(c), daemon=True).start()
+                break
+
+    def _prechauffer(s, c):
+        try:
+            preparer(c)
+        except Refus as e:
+            print(e, file=sys.stderr)
 
     def _lancer_horloge(s):
         if not s.horloge:
@@ -666,6 +993,9 @@ class Veilles:
                         s._battre_une(v)
                         if garder:
                             v.garder_donnees()
+                        if MAINTENANT() - s.purge.get(v, EPOQUE) > dt.timedelta(hours=6):
+                            s.purge[v] = MAINTENANT()
+                            v.purger(MAINTENANT())
                     except Exception as e:                  # une veille en difficulté n'arrête pas les autres
                         print("veille", v.nom, ":", repr(e), file=sys.stderr)
 
@@ -690,6 +1020,7 @@ class Veilles:
                 L = [branchements.convertir(z, genre) for z in (x if isinstance(x, list) else [] if x is None else [x])]
             else:
                 L = branchements.relever(source, memoire, genre, s.mode == "saas")
+            lire_avant(v, dict(enumerate(L)))
         except Exception as e:
             erreur = str(e)[:200] or type(e).__name__
         with s.verrou:
@@ -728,6 +1059,11 @@ class Veilles:
         except ValueError:
             d = texte
         entree, chemin = (q.get(k, [""])[0] for k in ("entree", "chemin"))
+        if entree:
+            try:
+                lire_avant(s.veilles.get(nom), {entree: branchements.extraire(d, chemin)})
+            except ValueError:                              # l'erreur est expliquée juste après
+                pass
         with s.verrou:
             v = s.veilles.get(nom)
             if not v:
@@ -735,12 +1071,12 @@ class Veilles:
             E = v.c["entrees"]
             try:
                 if entree:
-                    if entree not in E:
+                    if entree not in E and not cibles(E, entree):
                         raise Refus(f"entrée inconnue « {entree} »")
-                    valeurs = {entree: branchements.convertir(branchements.extraire(d, chemin), E[entree]["type"])}
+                    valeurs = {entree: branchements.convertir(branchements.extraire(d, chemin), E[cibles(E, entree)[0]]["type"] if cibles(E, entree) else E[entree]["type"])}
                 else:
                     d = d.get("valeurs", d) if isinstance(d, dict) else {}
-                    valeurs = {n: branchements.convertir(x, E[n]["type"]) for n, x in d.items() if n in E}
+                    valeurs = {n: branchements.convertir(x, E[(cibles(E, n) or [n])[0]]["type"]) for n, x in d.items() if n in E or cibles(E, n)}
             except ValueError as e:
                 raise Refus(str(e))
             if not valeurs:
@@ -810,7 +1146,10 @@ class Veilles:
             with s.verrou:
                 if s.veilles.get(nom) is not v or not v.vierge():
                     raise Refus("cette veille vient de changer : recommencer")
-                v.flux, v.journal, v.reveils, v.dernier = w.flux, w.journal, w.reveils, w.dernier
+                v.flux, v.journal, v.reveils, v.dernier, v.quand = w.flux, w.journal, w.reveils, w.dernier, w.quand
+                v.recu.extend(L)
+                v.purger(MAINTENANT())
+                v._refaire_archive()
                 for r in v.reveils:
                     v._ecrire("reveil", v.journal[r["reveil"]], dossier=r)
                 v.modifiee = True
@@ -832,8 +1171,7 @@ class Veilles:
                 return s.veilles[nom], False
             if len(s.veilles) >= VEILLES_MAX:
                 raise Refus(f"{VEILLES_MAX} veilles au plus")
-        if cfg["decision"] == "reseau":
-            veille.Reseau(cfg)                              # remplit le cache
+        preparer(cfg)
         with s.verrou:
             if nom in s.veilles:
                 raise Refus("cette veille vient d'être créée")
@@ -888,7 +1226,7 @@ class Veilles:
     def _traiter_veilles(s, methode, chemin, d, q, entier):
         if (methode, chemin) == ("GET", "/veilles"):
             return 200, {"veilles": [v.resume() for v in s.veilles.values()]}
-        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)(?:/(donnees|reveils|retours|reglages|consignes|apprendre|version|reseau|rejouer|oubli))?", chemin)
+        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)(?:/(donnees|reveils|retours|reglages|consignes|apprendre|version|reseau|rejouer|oubli|mesures))?", chemin)
         if not m:
             return 404, {"erreur": "adresse inconnue, voir docs/API.md"}
         v, quoi = s.veilles.get(m[1]), (methode, m[2])
@@ -926,6 +1264,8 @@ class Veilles:
         if quoi == ("POST", "reglages"):
             v.ajuster(d)
             return 200, {"ok": True}
+        if quoi == ("POST", "mesures"):
+            return 200, {"ok": True, "niveau": round(v.corriger_mesure(d), 3)}
         if quoi == ("POST", "rejouer"):
             return 200, v.rejouer(d)
         if quoi == ("POST", "consignes"):

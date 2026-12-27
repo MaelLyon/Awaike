@@ -10,7 +10,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.dirname(ICI)
 ACCUEIL = next(d for d in (os.path.join(RACINE, "awaike"), RACINE) if os.path.exists(os.path.join(d, "veilles.py")))      # dépôt, ou paquet installé
 sys.path[:0] = [ICI, ACCUEIL]
-import moteur, partie_simulee, veilles
+import moteur, partie_simulee, sens, variantes, veilles
 import assistant
 from moteur import Refus
 
@@ -26,7 +26,7 @@ class Trop(Refus):
     """Limite atteinte (429)."""
 
 
-class Service(veilles.Veilles):
+class Service(veilles.Veilles, variantes.Variantes):
     """Les veilles, les parties du module débat et les compteurs d'UNE application cliente. Utilisable sans HTTP : voir le paquet « awaike »."""
 
     def __init__(s, dossier=None, mode="local", nom=None, limites=None):
@@ -114,7 +114,7 @@ class Service(veilles.Veilles):
             r["complet"], depuis = v not in vu, vu.get(v, -1)
             vu.clear()
             vu[v] = len(v.journal) - 1
-            r["veille"] = s.vue(v, depuis)
+            r["veille"] = {**s.vue(v, depuis), "variantes": None if v.essai else variantes.tableau(v), "atelier": s.adresse_atelier(v)}
         return r
 
     def fermer(s):
@@ -140,10 +140,17 @@ class Service(veilles.Veilles):
         if (methode, chemin) == ("POST", "/proposer"):
             if not isinstance(d.get("phrase"), str) or not 0 < len(d["phrase"].strip()) <= 1000:
                 raise Refus("« phrase » : décrire le besoin en 1000 caractères au plus")
-            return 200, assistant.proposer(d["phrase"], list(s.veilles))
+            return 200, assistant.proposer(d["phrase"], list(s.veilles), veilles.sens_disponible())
         m = re.fullmatch(r"/veilles/([a-z0-9_-]+)/passe", chemin)
         if methode == "POST" and m:
             return 200, s.passe(m[1], d)
+        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)/variantes((?:/[a-z0-9]+){0,2})", chemin)
+        if m:
+            return s.traiter_variantes(methode, m[1], m[2], d)
+        if (methode, chemin) == ("GET", "/sens"):
+            return 200, {"disponible": veilles.sens_disponible(), "mesures": sens.TOUTES_PRETES}
+        if (methode, chemin) == ("POST", "/essayer-mesures"):
+            return 200, veilles.essayer_mesures(d)
         if (methode, chemin) == ("POST", "/essayer-source"):
             return 200, s.essayer_source(d)
         if (methode, chemin) == ("POST", "/essayer-sortie"):
@@ -154,6 +161,9 @@ class Service(veilles.Veilles):
         if (methode, chemin) == ("POST", "/demo"):
             s.lancer_demo()
             return 200, {"ok": True}
+        m = methode == "POST" and re.fullmatch(r"/veilles/([a-z0-9_-]+)/donnees", chemin)
+        if m:
+            veilles.lire_avant(s.veilles.get(m[1]), d.get("valeurs"))
         with s.verrou:
             r = s._traiter(methode, chemin, d, q or {})
             if methode != "GET" and r[0] < 400:
@@ -319,6 +329,18 @@ def gestionnaire(acces):
         def _signee(s, u, brut):
             """/entrees/… et /avis/… : pas de clé, mais une adresse signée. -> True si la demande a été traitée"""
             m = re.fullmatch(r"/entrees/(-|[0-9a-f]{12})\.([a-z0-9_-]{1,60})\.([0-9a-f]{40})", u.path)
+            t = re.fullmatch(r"/atelier/(-|[0-9a-f]{12})\.([a-z0-9_-]{1,60})\.([0-9a-f]{40})", u.path)
+            if t:                                                      # pour un LLM : essayer et comparer, jamais adopter
+                service = acces.par_client(t[1])
+                if not service or not hmac.compare_digest(service.signer("atelier", t[2]), t[3]):
+                    s._repondre(404, {"erreur": "adresse inconnue"})
+                    return True
+                acces.admettre(t[1])
+                d = json.loads(brut) if s.command == "POST" else None
+                if s.command not in ("GET", "POST") or s.command == "POST" and (not isinstance(d, dict) or not d):
+                    raise Refus("GET pour lire, POST avec un objet JSON pour essayer")
+                s._repondre(200, service.atelier_llm(t[2], d))
+                return True
             a = re.fullmatch(r"/avis/(-|[0-9a-f]{12})\.([a-z0-9_-]{1,60})\.(\d{1,12})\.([0-9a-f]{40})", u.path)
             if not m and not a:
                 return False
@@ -367,7 +389,7 @@ def gestionnaire(acces):
                 n = int(s.headers.get("Content-Length") or 0)
             except ValueError:
                 n = -1
-            if not 0 <= n <= (4 * TAILLE_MAX if urlsplit(s.path).path.endswith("/passe") else TAILLE_MAX):
+            if not 0 <= n <= (4 * TAILLE_MAX if urlsplit(s.path).path.endswith(("/passe", "/variantes/comparer")) else TAILLE_MAX):
                 s.close_connection = True
                 return s._repondre(413, {"erreur": "message trop long"})
             brut = s.rfile.read(n)

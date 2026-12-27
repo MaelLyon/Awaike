@@ -17,7 +17,7 @@
 <div id="corps" hidden><nav id="liste" aria-label="Veilles"></nav>
 <section id="veille"><div class="haut"><div><h2 id="besoin"></h2><p id="nom" class="doux"></p></div><div class="cmd" id="gestes"><button id="pause"></button></div></div>
  <div id="guide" hidden><h3>Pour bien démarrer</h3><ol id="etapes"></ol><button id="g-masquer" class="lien">Masquer</button></div>
- <nav id="onglets" class="plat" role="tablist" aria-label="Vues"><button role="tab" data-o="suivi">Suivi</button><button role="tab" data-o="reveils">Réveils</button><button role="tab" data-o="connexions">Connexions</button><button role="tab" data-o="reglages">Réglages</button><button role="tab" data-o="reseau">Réseau</button></nav>
+ <nav id="onglets" class="plat" role="tablist" aria-label="Vues"><button role="tab" data-o="suivi">Suivi</button><button role="tab" data-o="reveils">Réveils</button><button role="tab" data-o="connexions">Connexions</button><button role="tab" data-o="reglages">Réglages</button><button role="tab" data-o="variantes">Variantes</button><button role="tab" data-o="reseau">Réseau</button></nav>
  <p id="msg" role="status"></p>
 
  <div id="v-suivi" role="tabpanel"><p id="avis"></p><ul id="pourquoi"></ul><ol id="dernier" class="cas"></ol>
@@ -37,8 +37,15 @@
   <details><summary>Utiliser ton propre code</summary><h3>Envoyer des données</h3><pre id="ex1"></pre><h3>Lire les réveils</h3><pre id="ex2"></pre><h3>Dire si c'était utile</h3><pre id="ex3"></pre><div id="b-signature"><h3>Vérifier un webhook</h3><p>L'en-tête X-Awaike-Signature contient « sha256= » suivi du HMAC-SHA256 du corps, avec ce secret :</p><pre id="signature"></pre></div></details>
   <details><summary>Configuration</summary><p class="doux">Les mots de passe sont masqués, ici comme dans le fichier.</p><button id="exporter">Télécharger le fichier</button><pre id="config"></pre></details></div>
 
- <div id="v-reglages" role="tabpanel" hidden><div id="b-reglages"><h3>Quand te déranger</h3><p class="doux">Bouge un curseur : la veille rejoue son passé et montre ce qui aurait changé. Rien n'est appliqué avant ton accord.</p><div id="essaiReglages" hidden><p id="rejeu" role="status"></p><div class="cmd"><button id="appliquer" class="fort">Appliquer</button><button id="abandonner">Annuler</button></div></div><div id="reglages"></div></div>
+ <div id="v-reglages" role="tabpanel" hidden><div id="b-reglages"><h3>Quand te déranger</h3><p class="doux">Bouge un curseur : la veille rejoue son passé et montre ce qui aurait changé. Rien n'est appliqué avant ton accord.</p><div id="essaiReglages" hidden><p id="rejeu" role="status"></p><div class="cmd"><button id="appliquer" class="fort">Appliquer</button><button id="tester">Tester en parallèle</button><button id="abandonner">Annuler</button></div></div><div id="reglages"></div></div>
   <h3>Cette veille</h3><div class="cmd"><button id="modifier">Modifier les indices</button><button id="supprimer">Supprimer</button></div></div>
+
+ <div id="v-variantes" role="tabpanel" hidden><p>Essaie d'autres réglages sans risque. Une variante reçoit les mêmes données que la veille en service, mais ne prévient personne. Tu compares, puis tu choisis.</p><div class="cmd"><button id="neuveVariante" class="fort">Nouvelle variante</button></div>
+  <div id="b-desaccords"><h3>Qui avait raison ?</h3><p class="doux">Une variante t'aurait réveillé, la veille en service a dormi. Fallait-il te réveiller ?</p><ol id="desaccords" class="cas"></ol></div>
+  <h3>En direct, depuis leur création</h3><ul id="variantes" class="cas"></ul>
+  <h3>Sur le passé</h3><p id="c-quoi" class="doux"></p><div class="cmd"><button id="c-recu">Rejouer ce passé</button><button id="c-choisir">Rejouer un fichier CSV</button><input type="file" id="c-fichier" accept=".csv,.txt,text/csv,text/plain" hidden></div><div id="comparaison" role="status"></div>
+  <details><summary>Laisser un LLM proposer des variantes</summary><p>Donne cette adresse à ton LLM ou à ton agent. Il peut lire les réglages et les résultats, créer des variantes et les comparer. Il ne peut pas en adopter : c'est toi qui décides. Les raisons des réveils, qui citent parfois des messages reçus, lui sont visibles.</p><pre id="a-adresse"></pre><button type="button" data-copie>Copier l'adresse</button>
+   <form id="a-claude" class="branche"><label class="large2">Que veux-tu améliorer ?<textarea name="demande" rows="2" maxlength="1000" placeholder="Moins de réveils inutiles la nuit"></textarea></label><p class="large2 doux">Un clic fait un appel facturé sur ton compte Claude. Le service a besoin de tes identifiants et de la variable AWAIKE_MODELE.</p><p class="retour" role="status"></p><div class="cmd"><button>Demander à Claude (payant)</button></div></form></details></div>
 
  <div id="v-reseau" role="tabpanel" hidden><p id="legende"></p><div class="cmd reseau"><select id="vue" aria-label="Ce que montre le schéma"><option value="signal">Ce qui passe en ce moment</option><option value="poids">Force des liaisons</option><option value="appris">Ce que l'apprentissage a changé</option></select><button id="calme">Tout remettre à zéro</button><button id="direct" hidden>Revenir au direct</button></div>
   <svg id="n" class="reseau" role="img" aria-label="Schéma du réseau : entrées, neurones, besoin de réveil"></svg><div class="cle" id="cle"><span><i style="background:var(--rose)"></i>pousse à réveiller</span><span><i style="background:var(--brun)"></i>retient</span></div>
@@ -46,9 +53,11 @@
 </section></div>
 
 <form id="edition" hidden><h2 id="titreEdition" tabindex="-1"></h2><p id="sousTitre"></p>
+ <div id="f-variante" class="champs" hidden><label>Nom de la variante<input id="f-titre" maxlength="60"></label><label>Pourquoi cet essai ? <small>facultatif</small><input id="f-note" maxlength="500"></label></div>
  <label>Ton besoin<textarea id="f-besoin" rows="2" maxlength="500" required></textarea></label>
  <h3>Ce qui peut te réveiller</h3><div id="f-entrees"></div><button type="button" id="f-ajout">Ajouter un indice</button>
- <h3>Quand te déranger</h3><label id="f-ls"><b id="f-sv"></b><input type="range" id="f-sens" min="0" max="1" step="0.05"><small class="bouts"><span>déranger moins</span><span>rater moins</span></small></label>
+ <div id="f-essai" class="branche" hidden><label class="large2">Essaie avec un vrai message<input id="f-message" maxlength="5000" placeholder="Colle ici un message reçu"></label><div class="cmd"><button type="button" id="f-mesurer">Mesurer</button></div><div id="f-niveaux" class="large2" role="status"></div></div>
+ <h3>Quand te déranger</h3><label id="f-ld">Combien d’indices faut-il ?<select id="f-decision"></select></label><p id="f-dit" class="doux"></p><label id="f-ls"><b id="f-sv"></b><input type="range" id="f-sens" min="0" max="1" step="0.05"><small class="bouts"><span>déranger moins</span><span>rater moins</span></small></label>
  <details id="f-plus"><summary>Plus de réglages</summary><div class="champs"><label>Nom court<input id="f-nom" pattern="[a-z0-9][a-z0-9_\-]*" maxlength="60" required title="minuscules sans accent, chiffres, _ et -"></label>
  <label>Ne pas redéranger avant, en minutes<input type="number" id="f-repos" min="0" max="525600" required></label><label>Indices reçus au minimum<input type="number" id="f-min" min="0" max="12" required></label></div></details>
  <p id="f-msg" role="status"></p><div class="cmd"><button class="fort" id="f-ok">Enregistrer</button><button type="button" id="f-annuler">Annuler</button></div></form>

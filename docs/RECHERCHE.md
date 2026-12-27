@@ -49,6 +49,20 @@ Par métier, avant puis maintenant (vus, inutiles) :
 - `incident` n'y gagne rien.
 - La phrase transformée en veille suit des règles écrites à la main : elle reconnaît 21 phrases de test sur 21, toutes écrites par l'auteur des règles. Une formulation inattendue tombera à côté ; la page demande donc toujours une relecture.
 
+## Mesurer le sens d'un message
+
+`recherche/sens.py` note deux mesures, colère et urgence, sur 56 messages **écrits pour l'occasion** : 26 pour choisir les réglages, 30 pour juger. « Classement » : 1 = tous les messages concernés passent devant les autres, 0,5 = hasard.
+
+| Sur les 30 messages du jugement | Colère : justes, classement | Urgence : justes, classement |
+|---|---|---|
+| une seule phrase cherchée | 70 %, 0,68 | 70 %, 0,77 |
+| phrases types et contraires, message entier | 83 %, 0,94 | 80 %, 0,89 |
+| **gardé** : la même, phrase par phrase | 93 %, 0,94 | 73 %, 0,89 |
+
+- Lire phrase par phrase sert aux longs messages polis qui cachent une urgence. Sur la mise au point, le gain était net pour les deux mesures (92 % et 88 %). Au jugement, il se confirme pour la colère, **pas pour l'urgence**, qui perd deux messages sur 30.
+- Une correction ajoutée aux phrases types dégrade le reste (91 → 82 % sur la mise au point, 83 → 80 % au jugement). Elle est donc limitée aux messages très proches : 89 % et 83 %.
+- 24 des messages du jugement avaient déjà servi à comparer des formules plus tôt : ces chiffres sont un peu optimistes. Avec 30 messages, un écart de deux ou trois peut être dû au hasard.
+
 ## Refaire les mesures
 
 ```bash
@@ -56,3 +70,9 @@ python recherche/banc.py --juge "sans apprentissage" "avant cette recherche" "+ 
 ```
 
 Environ une minute et demie sur quatre cœurs. Sans `--juge`, ce sont les périodes de mise au point ; `--clients` limite à un métier.
+
+```bash
+python recherche/sens.py --juge
+```
+
+Mesure du sens, environ une minute ; demande `sentence-transformers`.

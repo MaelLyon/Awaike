@@ -61,6 +61,11 @@ Quand plusieurs agents IA écoutent la même conversation, ce module choisit leq
 ```bash
 .venv/bin/python debat/test_veilles.py
 ```
+
+```bash
+.venv/bin/python debat/test_variantes.py
+```
+
 ```bash
 .venv/bin/python debat/test_recherche.py
 ```

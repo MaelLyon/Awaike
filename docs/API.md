@@ -16,6 +16,16 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
 | `GET /veilles/{nom}/reveils?apres=N` | | `{reveils}` dont le numéro dépasse N, 50 derniers au plus |
 | `POST /veilles/{nom}/retours` | `{id, utile, auteur?}` | `{ok, appris}` ; `id` : numéro d'un réveil ou d'une évaluation. `auteur` : `responsable` (l'emporte) ou `llm` |
 | `POST /veilles/{nom}/reglages` | `{sensibilite?, repos_minutes?, pause?, importances?, valeurs?}` | `{ok}` |
+| `POST /veilles/{nom}/mesures` | `{entree, texte, oui}` : ce message a ce sens, ou non | `{niveau}` |
+| `GET /sens` | | `{disponible, mesures}` : les mesures de sens prêtes |
+| `POST /essayer-mesures` | `{entrees, texte}` | `{niveaux}`, sans rien enregistrer |
+| `GET /veilles/{nom}/variantes` | | variantes, désaccords, dernière comparaison |
+| `POST /veilles/{nom}/variantes` | `{nom, note?, changements ou config, id?}` ; `id` pour modifier | la variante |
+| `POST /veilles/{nom}/variantes/comparer` | `{}`, ou `{texte}` : un CSV | la comparaison se fait en arrière-plan |
+| `POST /veilles/{nom}/variantes/{id}/adopter` | `{}` | `{ok, appris_garde}` |
+| `DELETE /veilles/{nom}/variantes/{id}` | | `{ok}` |
+| `POST /veilles/{nom}/variantes/demander` | `{demande}` ; **appel payant** à Claude, absent en SaaS | `{variantes}` |
+| `GET` et `POST /atelier/…` | adresse signée, sans clé, pour un LLM : le `GET` donne le mode d'emploi | |
 | `POST /veilles/{nom}/rejouer` | mêmes champs | `{evaluations, reveils_avant, reveils_apres, vrais, vrais_gardes, inutiles, inutiles_evites}` ; ne modifie rien |
 | `POST /veilles/{nom}/oubli` | `{quand?}` en secondes (epoch), maintenant par défaut | `{evaluation, appris}` : elle aurait dû réveiller à ce moment |
 | `POST /veilles/{nom}/passe` | `{texte, garder?}`, un CSV `date;entrée;…` de 1 Mo au plus | `{lignes, ignorees, depuis, jusque, reveils, par_semaine, exemples, garde}` ; chaque ligne compte comme un envoi de données |

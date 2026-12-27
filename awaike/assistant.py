@@ -1,6 +1,7 @@
 """Une phrase -> une veille à relire. De simples règles : rien n'est envoyé à un LLM, donc c'est gratuit, immédiat, et limité à ce qui suit."""
 import re
 
+import sens
 from veille import simple
 
 HAUSSE = r"(?:plus d[e']|depass\w*|au[- ]dessus d[eu']|superieure?s? a|monte\w* a|atteint|atteign\w*|>)"
@@ -20,6 +21,7 @@ METRIQUES = [
     (r"\b(lente?s?|lenteurs?|latence|temps de reponse|rame|ralenti\w*)\b", "temps_de_reponse", {"mesure": "inhabituel"}, "plus lent que d'habitude"),
 ]
 TEXTES = r"\b(e-?mails?|mails?|messages?|tickets?|avis|commentaires?|plaintes?|reclamations?|clients?|demandes?)\b"
+SENS = {"colere": r"\b(colere|furieu\w+|enerve\w*|agressi\w+)\b", "urgence": r"\b(?:messages?|mails?|tickets?|demandes?|clients?)\b.{0,25}\burgen\w+|\burgences?\b", "depart": r"\b(resili\w+|veulent partir|veut partir|nous quitte\w*)\b"}
 ACTUS = r"\b(actualites?|articles?|blogs?|presse|concurrents?|flux|rss|annonces?|offres?|nouvelles? versions?|appels? d'offres?|communiques?)\b"
 SAUF = r"\b(?:sauf|hors|mais pas|excepte|en dehors)\s+(?:pendant |en |si |s'il y a |quand |de |des |d')?(?:l[ea]s? |l'|une? |des )?([a-z' ]{3,40})"
 ARTICLES = {"les", "des", "une", "mon", "mes", "que", "qui", "previens", "quand", "moi", "veux", "etre", "prevenu", "alerte", "avertis", "dis", "est", "sont", "pour", "dans", "avec", "sur", "trop", "bientot", "avant", "plus", "moins", "fait", "nos", "notre", "aux", "par", "pas", "risque", "votre", "mais", "son", "ses", "leur", "leurs", "cette", "vers", "sous", "depuis", "jamais", "aussi", "ils", "elle", "elles", "nous", "vous", "ait", "soit", "avoir", "faut", "sauf", "pendant", "passe", "descend", "tombe", "monte", "atteint"}
@@ -29,8 +31,8 @@ def _nom(t):
     return re.sub(r"[^a-z0-9]+", "_", simple(t)).strip("_")[:40].strip("_") or "indice"
 
 
-def proposer(phrase, prises=()):
-    """-> {config, compris: [{entree, texte}], reconnu}. « prises » : noms de veilles déjà utilisés."""
+def proposer(phrase, prises=(), sens_disponible=False):
+    """-> {config, compris: [{entree, texte}], reconnu}. « prises » : noms de veilles déjà utilisés. « sens_disponible » : le modèle de langue local est là."""
     phrase = " ".join(str(phrase).split())
     liens = re.findall(r"https?://[^\s,;»\"]+", phrase)
     sans = re.sub(r"https?://\S+", " ", phrase)
@@ -90,6 +92,9 @@ def proposer(phrase, prises=()):
         mots = cites or propres or [w for w in re.findall(r"\b[a-z]{4,40}\b", dehors[a.end():]) if w not in ARTICLES][:3]
         if mots:
             ajouter("articles", f"Un article parle de : {', '.join(mots)}.", type="mots", mots=mots, memoire_minutes=720, **{"importance": 0.9})
+    elif sens_disponible and not cites and re.search("|".join(SENS.values()), dehors):
+        for k in (k for k, motif in SENS.items() if re.search(motif, dehors)):
+            ajouter(sens.TOUTES_PRETES[k]["nom"].lower(), f"{sens.TOUTES_PRETES[k]['nom']} dans un message, d'après son sens.", type="texte", message="messages", cherche=sens.TOUTES_PRETES[k]["cherche"], contraire=sens.TOUTES_PRETES[k]["contraire"], memoire_minutes=180)
     elif m or cites:
         panne = re.search(r"\b(panne|incident|bug|technique|lent\w*|erreur)\b", dehors)
         mots = cites or (PANNE if panne else MECONTENT)
