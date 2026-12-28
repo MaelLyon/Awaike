@@ -30,6 +30,7 @@ include-package-data = false
 "awaike.poc_taches.front" = "poc_taches/front"
 
 [tool.setuptools.package-data]
+awaike = ["commit.txt"]
 "awaike.tableau" = ["*.html", "*.js", "*.css"]
 "awaike.debat.tableau" = ["*.html", "*.js", "*.css", "*.woff2", "*.txt"]
 "awaike.poc_taches.front" = ["moteur.js"]

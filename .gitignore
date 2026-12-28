@@ -7,3 +7,4 @@ build/
 *.egg-info/
 awaike_donnees/
 awaike_saas/
+awaike/commit.txt

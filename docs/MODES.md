@@ -88,4 +88,10 @@ Une clé créée ou révoquée est prise en compte tout de suite. Limites par d�
 
 Sans Docker : `awaike saas`, à placer derrière un serveur HTTPS.
 
+### Déployer à chaque push
+
+Le workflow « Tester et déployer » lance les tests à chaque push sur `main`, puis dépose une demande sur la branche `deploy`. Le serveur la lit chaque minute, construit l'image, redémarre Awaike et remet l'ancienne image si la nouvelle ne répond pas. Le compose, les réglages et les données ne sont pas touchés. `/sante` donne le `commit` en service.
+
+À installer une fois sur le serveur, en root, depuis une copie du dépôt : `bash deploiement/installer.sh`. Ne pas pousser soi-même sur `deploy`.
+
 **Ce qui manque avant de le vendre :** inscription en ligne, paiement, page d'administration, sauvegarde automatique du volume `donnees`, conditions d'utilisation et protection des données (les messages de tes sources passent par le service). Le service tient dans un seul processus : cela convient à un début, pas à une forte charge. Le débit maximal n'a pas été mesuré. Les indices `texte` ne sont pas dans l'image Docker : leurs modèles sont lourds.

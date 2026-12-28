@@ -14,6 +14,16 @@ import moteur, partie_simulee, sens, variantes, veilles
 import creation
 from moteur import Refus
 
+def _commit():
+    """La version déployée, écrite par deploiement/tirer.sh au moment de construire. Absente ailleurs."""
+    try:
+        with open(os.path.join(ACCUEIL, "commit.txt"), encoding="utf8") as f:
+            return {"commit": f.read().strip()[:40]}
+    except OSError:
+        return {}
+
+
+COMMIT = _commit()
 LOCAL = ("127.0.0.1", "localhost", "::1")
 TAILLE_MAX, FINIES_MAX, FLUX_MAX, OUBLI_PARTIE = 256 * 1024, 20, 20, 6 * 3600
 PAGES = {  # le tableau de bord ; ces fichiers ne contiennent aucune donnée de partie
@@ -64,7 +74,7 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations):
     def sante(s):
         d = sorted(s.durees)
         oui = sum(r["Y"] for r in s.cerveau.retours)
-        return {"ok": True, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "oui": oui, "parties": len(s.parties), "veilles": len(s.veilles), "mode": s.mode, "nom": s.nom, "depuis": round(time.time() - s.debut), "maintenant": round(time.time(), 2),
+        return {"ok": True, **COMMIT, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "oui": oui, "parties": len(s.parties), "veilles": len(s.veilles), "mode": s.mode, "nom": s.nom, "depuis": round(time.time() - s.debut), "maintenant": round(time.time(), 2),
                 "calcul_ms": {"moyen": round(sum(d) / len(d), 2), "p95": round(d[int(len(d) * 0.95)], 2)} if d else None, "usage": s.usage, "limites": s.limites, "conserve": bool(s.dossier), "claude": creation.pret()}
 
     # ----- parties -----
@@ -408,7 +418,7 @@ def gestionnaire(acces):
                 service = acces.trouver(s._porteur())
                 if not service:
                     if (s.command, u.path) == ("GET", "/sante") and not s._porteur():
-                        return s._repondre(200, {"ok": True})          # pour la surveillance, sans rien révéler
+                        return s._repondre(200, {"ok": True, **COMMIT})        # pour la surveillance ; le dépôt est public, sa version aussi
                     return s._repondre(401, {"erreur": "clé absente ou incorrecte"})
                 if (s.command, u.path) == ("GET", "/flux"):
                     return s._flux(service, parse_qs(u.query))

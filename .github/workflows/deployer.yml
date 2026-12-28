@@ -1,0 +1,57 @@
+# À chaque push sur main : les tests, puis une demande sur la branche « deploy ». Le VPS la lit chaque
+# minute (deploiement/tirer.sh), construit, redémarre Awaike, et revient en arrière si la nouvelle version
+# ne répond pas. Personne ne se connecte au VPS. Relancer : Actions > Tester et déployer > Run workflow.
+name: Tester et déployer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deployer
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install '.[claude]' aiosmtpd
+      - name: Tests
+        run: |
+          for t in veilles variantes creation recherche assistant branchements modes debat; do
+            echo "::group::$t"; python debat/test_$t.py; echo "::endgroup::"
+          done
+          node poc_taches/test_front.js
+
+  deployer:
+    needs: tests
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      SITE: ${{ vars.SITE_URL || 'https://awaike.191-45-5-129.sslip.io' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Demander le déploiement
+        run: |
+          # Un commit à part, avec les fichiers de la version et elle pour parent : relancer fait une nouvelle demande.
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          demande=$(printf 'Déployer %s\n\nExécution : %s-%s\n' "$(git rev-parse --short HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" | git commit-tree 'HEAD^{tree}' -p HEAD)
+          git push -f origin "$demande:refs/heads/deploy"
+      - name: Attendre que cette version réponde
+        run: bash deploiement/suivre.sh
