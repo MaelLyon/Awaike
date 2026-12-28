@@ -27,7 +27,7 @@ Le plus simple : `lancer.cmd` (Windows) ou `./lancer.sh` (macOS, Linux), qui ins
 
 Service et tableau de bord sur http://127.0.0.1:8787, joignables depuis cette machine seulement. Les données vont dans `./awaike_donnees` (`--dossier` pour changer). Créer une veille dans la page, puis la brancher dans son onglet « Connexions ».
 
-`--demo` lance la démonstration. `python debat/serveur.py` fait la même chose sans installation, avec les données dans `debat/donnees`.
+`--demo` lance la démonstration : trois réseaux de profondeurs différentes y sont mêlés, et comparés en direct (voir [la mesure](RECHERCHE.md#plusieurs-couches-de-neurones)). `python debat/serveur.py` fait la même chose sans installation, avec les données dans `debat/donnees`.
 
 ## 2. Code uniquement
 

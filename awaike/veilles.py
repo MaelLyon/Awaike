@@ -221,6 +221,7 @@ class Veille(veille.Tache):
 
     def __init__(s, cfg, dossier=None, essai=False, saas=False, ombre=False):
         s.ombre, s.variantes, s.infos, s.comparaison = ombre, {}, {}, None      # variantes : les mêmes données, d'autres réglages, et personne de prévenu
+        s.duel = None                                           # démonstration : ce que chaque réseau du mélange aurait fait seul
         s.quand, s.recu, s.choisis = [], collections.deque(maxlen=ARCHIVE), {}
         s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
         s.vus = None
@@ -881,7 +882,7 @@ class Veille(veille.Tache):
                 "liste": [{**r, "utile": s.retours.get(r["reveil"], (None,))[0]} for r in reversed(s.reveils)], "a_relire": s.a_relire_un_peu() if s.reseau else [], "consignes": s.consignes[-20:], "pourquoi": s.pourquoi(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "raisons": s.raisons(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "mots_appris": s.mots_appris(), "vierge": s.vierge(),
                 "nourries": {n: racine(s.c["entrees"], n) for n, x in s.c["entrees"].items() if x["type"] in RECUES}, "niveaux": s.mesures(),
                 "releves": {n: {k: r.get(k) for k in ("dernier", "erreur")} for n, r in s.releves.items()},
-                "apprentissage": {"oui": oui, "non": non, "minimum": A_PARTIR_DE, "accord": accord, "version": s.version, "versions": s.toutes_versions()} if s.reseau else None}
+                "duel": s.duel, "apprentissage": {"oui": oui, "non": non, "minimum": A_PARTIR_DE, "accord": accord, "version": s.version, "versions": s.toutes_versions()} if s.reseau else None}
 
     def mesures(s):
         """Pour chaque mesure de sens : le message qui explique son niveau (à défaut le dernier lu), à corriger au besoin."""
@@ -900,8 +901,11 @@ class Veille(veille.Tache):
     def poids(s):
         if not s.reseau:
             return {"version": 0, "p": None}
-        js = lambda p: {"U": [p[f"U{i}"].tolist() for i in range(len(s.reseau.couches))], "u": [p[f"u{i}"].tolist() for i in range(len(s.reseau.couches))], "V": p["V"].tolist(), "v": float(p["v"])}
-        return {"version": s.version, "p": js(s.reseau.p), "p0": js(s.reseau.p0) if s.version else None, "signe": s.reseau.signe.tolist()}
+        def js(p):
+            n = sum(k[0] == "U" for k in p)
+            return {"U": [p[f"U{i}"].tolist() for i in range(n)], "u": [p[f"u{i}"].tolist() for i in range(n)], "V": p["V"].tolist(), "v": float(p["v"])}
+        L = [{"p": js(r.p), "p0": js(r.p0) if s.version else None} for r in getattr(s.reseau, "reseaux", [s.reseau])]
+        return {"version": s.version, **L[0], "melange": L if len(L) > 1 else None, "signe": s.reseau.signe.tolist()}
 
 
 def sens_disponible():
@@ -1293,12 +1297,13 @@ class Veilles:
 
     def _demonstration(s, pas, semaines):
         try:
-            veille.Reseau(DEMO)
             v = Veille(DEMO, essai=True)
+            v.reseau = veille.Melange(v.c, DEMO_COUCHES)
             with s.verrou:
                 s.veilles["demonstration"] = v
                 s._bouge()
-            T, ping, lat, tk, y, _ = simulation.flux(np.random.default_rng(), semaines)
+            T, ping, lat, tk, y, vrais = simulation.flux(np.random.default_rng(), semaines)
+            duel = Duel(v, y, vrais)
             for i, t in enumerate(T):
                 time.sleep(pas)
                 with s.verrou:
@@ -1307,6 +1312,7 @@ class Veilles:
                     for x in tk[i][:-1]:
                         v.recevoir(t, "tickets", x)
                     l, r = v.donner({"ping": float(ping[i]), "latence": round(float(lat[i])), **({"tickets": tk[i][-1]} if tk[i] else {})}, t)
+                    duel.suivre(i, t, r)
                     if r:
                         r["envoi"] = "simulé"
                         v.juger(l["id"], bool(y[i]))
@@ -1319,6 +1325,34 @@ class Veilles:
             s.essai_en_cours = False
 
 
+class Duel:
+    """Démonstration : les mêmes données et les mêmes réponses pour tous ; que ferait chaque réseau seul, et que fait leur mélange ?"""
+
+    def __init__(s, v, y, vrais):
+        s.v, s.y, s.vrais, s.dernier = v, y, vrais, [None] * len(DEMO_COUCHES)
+        s.lignes = [{"couches": c, "avis": None, "vus": set(), "inutiles": 0} for c in [*DEMO_COUCHES, None]]      # None : le mélange, seul à réveiller
+
+    def suivre(s, i, t, reveil):
+        l, repos = s.v.journal.derniers(1)[0], dt.timedelta(minutes=s.v.c["repos_minutes"])
+        avis = s.v.reseau.avis(l["X"], l["M"], s.v.importances, s.v.sensibilite) if l["score"] is not None else [None] * len(s.dernier)
+        for k, a in enumerate(avis):
+            s.lignes[k]["avis"] = a
+            if a is not None and a > 0.5 and (s.dernier[k] is None or t - s.dernier[k] >= repos):
+                s.dernier[k] = t
+                s._compter(s.lignes[k], i)
+        s.lignes[-1]["avis"] = l["score"]
+        if reveil:
+            s._compter(s.lignes[-1], i)
+        s.v.duel = {"incidents": sum(a <= i for a, _ in s.vrais), "reseaux": [{**x, "vus": len(x["vus"]), "avis": x["avis"] if x["avis"] is None else round(float(x["avis"]), 3)} for x in s.lignes]}
+
+    def _compter(s, ligne, i):
+        if s.y[i]:
+            ligne["vus"].update(k for k, (a, b) in enumerate(s.vrais) if a <= i < b)
+        else:
+            ligne["inutiles"] += 1
+
+
+DEMO_COUCHES = [[16], [8, 8], [16, 16, 16]]                     # neurones par couche de chaque réseau du mélange ; mesuré dans docs/RECHERCHE.md
 DEMO = {"tache": "demonstration", "fuseau": "UTC", "besoin": "Préviens-moi si un incident technique se prépare.", "minimum_informations": 2, "decision": "reseau", "sensibilite": 0.6, "reveil": "application", "repos_minutes": 180, "entrees": {
     "ping": {"type": "metrique", "normal": 1, "alerte": 0, "importance": 0.8, "fraicheur_minutes": 30}, "latence": {"type": "metrique", "normal": 100, "alerte": 700, "importance": 0.7, "fraicheur_minutes": 30},
     "tickets": {"type": "mots", "mots": ["lent", "impossible", "ne répond", "erreur", "fige", "rame", "plus moyen", "n'arrive plus", "minute à charger"], "importance": 0.8, "memoire_minutes": 90},

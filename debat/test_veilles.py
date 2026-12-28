@@ -136,3 +136,18 @@ assert demande(p, "DELETE", "/veilles/incident", cle=A)[0] == 200 and demande(p,
 assert os.listdir(os.path.join(dos, "clients", A.split("_")[1], "veilles_supprimees"))
 srv.shutdown()
 print("veilles par HTTP et en SaaS : tout est bon")
+
+# ----- démonstration : un mélange de réseaux de profondeurs différentes -----
+a = Awaike()
+a.service.demonstration(pas=0, semaines=1)
+while a.service.essai_en_cours:
+    time.sleep(0.1)
+d = a.service.veilles["demonstration"]
+D, W = d.detail(), d.poids()
+assert [x["couches"] for x in D["duel"]["reseaux"]] == [[16], [8, 8], [16, 16, 16], None] and D["duel"]["incidents"] == 3
+assert abs(sum(x["avis"] for x in D["duel"]["reseaux"][:3]) / 3 - D["duel"]["reseaux"][3]["avis"]) < 0.002          # l'avis suivi est la moyenne
+assert D["duel"]["reseaux"][3]["inutiles"] + D["duel"]["reseaux"][3]["vus"] <= D["reveils"] and all(x["vus"] <= 3 for x in D["duel"]["reseaux"])
+assert [[len(u) for u in r["p"]["u"]] for r in W["melange"]] == [[16], [8, 8], [16, 16, 16]]
+assert d.version and all((r.p["V"] != r.p0["V"]).any() for r in d.reseau.reseaux)                                    # chacun a appris
+a.fermer()
+print("démonstration avec plusieurs couches : tout est bon")

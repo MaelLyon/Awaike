@@ -63,7 +63,31 @@ Par métier, avant puis maintenant (vus, inutiles) :
 - Une correction ajoutée aux phrases types dégrade le reste (91 → 82 % sur la mise au point, 83 → 80 % au jugement). Elle est donc limitée aux messages très proches : 89 % et 83 %.
 - 24 des messages du jugement avaient déjà servi à comparer des formules plus tôt : ces chiffres sont un peu optimistes. Avec 30 messages, un écart de deux ou trois peut être dû au hasard.
 
+## Plusieurs couches de neurones
+
+`recherche/couches.py` compare des profondeurs sur les données fictives de la démonstration : 60 périodes de trois semaines, neuf incidents chacune, réponses toujours justes. Écarts avec le réseau habituel, à 95 %.
+
+| Réseau | Incidents vus | Réveils inutiles en trois semaines | Écart |
+|---|---|---|---|
+| **une couche de 16 (habituel)** | 95 % | 7,3 | |
+| 8 puis 8 | 95 % | 7,6 | +0,3 ± 0,5 |
+| 16 puis 16 | 95 % | 10,9 | +3,6 ± 0,8 |
+| 16 puis 16 puis 16 | 95 % | 11,2 | +3,9 ± 0,8 |
+| 32 puis 16 puis 8 | 95 % | 11,7 | +4,4 ± 1,0 |
+| mélange : moyenne de 16, 8-8 et 16-16-16 | 94 % | 7,6 | +0,3 ± 0,5 |
+
+- **Plus de couches n'aide pas ici** : autant d'incidents vus, et environ moitié plus de réveils inutiles dès 16 puis 16.
+- **Le mélange fait jeu égal** avec une couche, sans la battre, pour quatre fois plus de poids.
+- Le mélange est montré dans la démonstration. Les vraies veilles gardent une couche de 16.
+- Cinq indices et quelques dizaines de réponses, c'est peu : la conclusion pourrait changer avec bien plus de données.
+
 ## Refaire les mesures
+
+```bash
+python recherche/couches.py
+```
+
+Une à deux minutes sur quatre cœurs.
 
 ```bash
 python recherche/banc.py --juge "sans apprentissage" "avant cette recherche" "+ deux messages"

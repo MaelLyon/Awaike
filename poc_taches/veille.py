@@ -127,6 +127,18 @@ class Reseau:
         """part de chaque entrée dans l'avis du réseau : de combien l'avis bouge quand on l'enlève"""
         X,M,*_=s.rejeu; A=np.tile(np.asarray(A,float),(len(X),1)); S=np.full(len(X),S); f=lambda X:s._avant(s.p,s.entree(X,M,A,S))[1]; b=f(X); d=np.array([np.abs(b-f(X*(np.arange(s.n)!=j))).mean() for j in range(s.n)]); return d/d.sum()
 PRE={}; DEPART=[16]
+class Melange(Reseau):
+    """Plusieurs réseaux de profondeurs différentes, un seul avis : la moyenne des leurs. Chacun apprend des mêmes réponses."""
+    def __init__(s,cfg,tailles):
+        s.reseaux=[Reseau(cfg,c) for c in tailles]; r=s.reseaux[0]; s.n,s.signe,s.rejeu=r.n,r.signe,r.rejeu
+    couches=property(lambda s:s.reseaux[0].couches); p=property(lambda s:s.reseaux[0].p); p0=property(lambda s:s.reseaux[0].p0)
+    def nb_poids(s): return sum(r.nb_poids() for r in s.reseaux)
+    def neuf(s):
+        for r in s.reseaux: r.neuf()
+    def _avant(s,p,Z): return None,np.mean([Reseau._avant(r.p,Z)[1] for r in s.reseaux],0)     # p est ignoré : chaque réseau a ses poids
+    def avis(s,*a): return [r.score(*a) for r in s.reseaux]
+    def apprendre(s,*a,**k):
+        for r in s.reseaux: r.apprendre(*a,**k)
 
 # ---------- le LLM ajuste les poids par des consignes ----------
 def valider_consigne(cfg,c):
