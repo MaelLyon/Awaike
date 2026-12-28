@@ -1,4 +1,5 @@
-"""Mode SaaS : plusieurs clients sur un même service. Chacun a sa clé, ses parties, ses retours et son réseau ; rien n'est partagé.
+"""Mode SaaS : plusieurs clients sur un même service. Chacun a sa clé, ses parties, ses retours et son réseau.
+Rien n'est partagé, sauf les réponses anonymes de ceux qui l'ont accepté : voir awaike/socle.py.
 Les clés ne sont jamais conservées : seule leur empreinte l'est, dans <dossier>/clients.json."""
 import hashlib, hmac, json, os, re, secrets, threading, time
 
@@ -98,6 +99,7 @@ class Comptes:
             c = s.clients[id]
             s.services[id] = serveur.Service(os.path.join(s.dossier, "clients", id), "saas", c["nom"], c["limites"])
             s.services[id].client = id
+            s.services[id].voisins = lambda: [x for k, x in list(s.services.items()) if k != id]      # pour le socle commun, avec l'accord de chacun (socle.py)
         return s.services[id]
 
     def charger(s):

@@ -61,7 +61,7 @@ Une application dans un autre langage utilise le mode local ou SaaS : le moteur 
 
 ## 3. SaaS
 
-Chaque client a sa clé, ses veilles, ses réponses et ses propres réseaux. Rien n'est partagé entre eux.
+Chaque client a sa clé, ses veilles, ses réponses et ses propres réseaux. Rien n'est partagé entre eux, sauf si un client coche « Apprendre avec les autres » : voir [le socle commun](VEILLES.md#le-socle-commun).
 
 Sur un serveur avec Docker, un nom de domaine pointant vers lui et les ports 80 et 443 ouverts :
 

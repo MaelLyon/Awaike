@@ -111,15 +111,16 @@ class Reseau:
             p=s._descente(p,None,None,None,5000,.02,lots); PRE[cle]=({k:np.round(v,5) for k,v in p.items()},[np.round(v,4) for v in s._tirage(np.random.default_rng(1),300)])
         return PRE[cle]
     def score(s,X,M,A,S): return float(s._avant(s.p,s.entree(X[None],M[None],np.asarray(A,float)[None],[S]))[1][0])     # réveil si > 0,5
-    def apprendre(s,X,M,Y,A,consignes=(),pas=400,lr=.01):
-        """X, M, Y : retours ; A : importances souhaitées ; consignes : [(bornes [n,2], réveil)] venues du LLM.
+    def apprendre(s,X,M,Y,A,consignes=(),pas=400,lr=.01,poids=None,socle=None):
+        """X, M, Y : retours ; poids : confiance dans chacun (1 par défaut) ; socle : (X, M, Y, masse), réponses venues d'ailleurs ; A : importances souhaitées ; consignes : [(bornes [n,2], réveil)] venues du LLM.
         Repart toujours du pré-entraînement et relit tout : pas de dérive, résultat reproductible."""
-        Xr,Mr,Ar,Sr,Yr=s.rejeu; Z=[s.entree(Xr,Mr,Ar,Sr)]; T=[Yr]; Q=[np.full(len(Yr),1/len(Yr))]; A=np.asarray(A,float); N=len(Y)
-        def ajoute(X,M,Y,masse):
+        Xr,Mr,Ar,Sr,Yr=s.rejeu; Z=[s.entree(Xr,Mr,Ar,Sr)]; T=[Yr]; Q=[np.full(len(Yr),1/len(Yr))]; A=np.asarray(A,float); q=np.ones(len(Y)) if poids is None else np.asarray(poids,float); N=q.sum()
+        def ajoute(X,M,Y,masse,q=1.):
             X,M,Y=(np.asarray(v,float) for v in(X,M,Y))
             for S,f in s.GRILLE:
-                Z.append(s.entree(X,M,np.tile(np.clip(A*f,.05,1),(len(Y),1)),np.full(len(Y),S))); T.append(Y); Q.append(np.where(Y>0,S,1-S)*2*masse/(3*len(Y)))     # sensible = rater coûte plus cher
-        if N: ajoute(X,M,Y,4*N/(N+30))
+                Z.append(s.entree(X,M,np.tile(np.clip(A*f,.05,1),(len(Y),1)),np.full(len(Y),S))); T.append(Y); Q.append(np.where(Y>0,S,1-S)*2*masse*q/(3*len(Y)))     # sensible = rater coûte plus cher
+        if N: ajoute(X,M,Y,4*N/(N+30),q*len(Y)/N)
+        if socle: ajoute(*socle)
         for b,rev in consignes:
             b=np.asarray(b,float); u=np.array([[halton(i,PREMIERS[j]) for j in range(s.n)] for i in range(1,25)]); ajoute(b[:,0]+u*(b[:,1]-b[:,0]),np.ones((24,s.n)),np.full(24,float(rev)),1.)
         s.p=s._descente(s.p0,np.concatenate(Z),np.concatenate(T),np.concatenate(Q),pas,lr)
@@ -170,17 +171,17 @@ def llm_simule(tache,maxi=2):
 CANDIDATS=([],[4],[8],[16],[32],[8,8],[16,16],[16,16,16])          # ce que propose le LLM simulé ; un vrai LLM peut proposer autre chose
 def valider_taille(c):
     if not isinstance(c,list) or len(c)>8 or not all(isinstance(x,int) and not isinstance(x,bool) and 1<=x<=256 for x in c): raise ValueError("Taille refusée : une liste de 0 à 8 couches, de 1 à 256 neurones chacune, ex. [16, 8]")
-def comparer_tailles(tache,candidats,plis=4):
+def comparer_tailles(tache,candidats,plis=4,souffler=lambda:None):
     """L'outil de mesure du LLM : chaque taille est entraînée sur 3/4 des réponses et jugée sur le quart restant, à tour de rôle.
     -> [{couches, poids, erreur, ecart, marge}] (écart au meilleur et sa marge) ; l'erreur tient compte de la sensibilité (sensible = rater coûte plus cher)"""
-    ids=sorted(tache.retours); J=[tache.journal[i] for i in ids]; X=np.array([l["X"] for l in J]); M=np.array([l["M"] for l in J]); Y=np.array([tache.retours[i][0] for i in ids],float); S=tache.sensibilite; A=tache.importances
+    ids=sorted(tache.retours); J=[tache.journal[i] for i in ids]; X=np.array([l["X"] for l in J]); M=np.array([l["M"] for l in J]); Y=np.array([tache.retours[i][0] for i in ids],float); S=tache.sensibilite; A=tache.importances; W=np.array([Tache.POIDS[tache.retours[i][1]] for i in ids])
     pli=np.empty(len(Y),int)
     for v in(0,1): z=np.flatnonzero(Y==v); pli[z]=np.arange(len(z))%plis                     # autant de vrais besoins dans chaque quart
-    q=np.where(Y>0,S,1-S); q=q/max(q.sum(),1e-9); out=[]
+    q=np.where(Y>0,S,1-S)*W; q=q/max(q.sum(),1e-9); out=[]
     for c in candidats:
         valider_taille(c); r=Reseau(tache.c,c); e=np.empty(len(Y))
         for k in range(plis):
-            t=pli!=k; r.apprendre(X[t],M[t],Y[t],A,tache.bornes()); P=np.array([r.score(x,m,A,S) for x,m in zip(X[~t],M[~t])]); e[~t]=-np.log(np.clip(np.where(Y[~t]>0,P,1-P),1e-3,1))
+            souffler(); t=pli!=k; r.apprendre(X[t],M[t],Y[t],A,tache.bornes(),poids=W[t]); P=np.array([r.score(x,m,A,S) for x,m in zip(X[~t],M[~t])]); e[~t]=-np.log(np.clip(np.where(Y[~t]>0,P,1-P),1e-3,1))
         out.append(dict(couches=list(c),poids=r.nb_poids(),erreur=float((q*e).sum()),e=e))
     b=min(out,key=lambda x:x["erreur"])["e"]                                            # écart au meilleur, réponse par réponse
     for x in out: d=x.pop("e")-b; x["ecart"]=float((q*d).sum()); x["marge"]=float(np.sqrt((q**2*(d-x["ecart"])**2).sum()))
@@ -201,6 +202,8 @@ def workflow_n8n(dossier):
     r=urllib.request.Request(url,corps.encode(),{"Content-Type":"application/json"}); print("      [n8n] réponse",urllib.request.urlopen(r,timeout=10).status)
 
 class Tache:
+    POIDS={"responsable":1.,"llm":.5}                        # l'avis d'un LLM compte moitié moins (docs/RECHERCHE.md)
+    def socle_actuel(s): return None                        # réponses d'autres clients (awaike/socle.py)
     def __init__(s,cfg,dossier=None,actions=None):
         valider(cfg); s.c=cfg; s.noms=list(cfg["entrees"]); s.flux={n:[] for n in s.noms}; s.dernier=None; s.journal=[]; s.retours={}; s.consignes=[]
         s.importances=[x.get("importance",0) for x in cfg["entrees"].values()]; s.sensibilite=cfg.get("sensibilite",.5); s.recues=np.array([x["type"] in("metrique","texte","mots") for x in cfg["entrees"].values()])
@@ -281,7 +284,7 @@ class Tache:
     def consigne(s,c): valider_consigne(s.c,c); s.consignes.append(c)
     def apprendre(s,minimum=10):
         if not s.reseau or (len(s.retours)<minimum and not s.consignes): return False      # rien, ou trop peu : on ne touche à rien
-        J=[s.journal[i] for i in s.retours]; s.reseau.apprendre([l["X"] for l in J],[l["M"] for l in J],[v for v,_ in s.retours.values()],s.importances,s.bornes()); s.version+=1
+        J=[s.journal[i] for i in s.retours]; s.reseau.apprendre([l["X"] for l in J],[l["M"] for l in J],[v for v,_ in s.retours.values()],s.importances,s.bornes(),poids=[s.POIDS[a] for _,a in s.retours.values()],socle=s.socle_actuel()); s.version+=1
         if s.dossier: np.savez(f"{s.dossier}/{s.c['tache']}_v{s.version:03d}.npz",**s.reseau.p)
         return True
     def versions(s): return sorted(int(f[-7:-4]) for f in os.listdir(s.dossier) if f.startswith(s.c["tache"]+"_v"))

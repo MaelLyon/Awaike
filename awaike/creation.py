@@ -1,5 +1,5 @@
 """Une phrase -> une veille, écrite par Claude. Il voit d'abord ce qu'ont donné les veilles passées de CET utilisateur : ses réussites et ses échecs.
-Rien n'est partagé entre clients. Claude ne reçoit ni messages, ni données, ni adresses, ni mots de passe : seulement la phrase, les réglages et les résultats."""
+Ces réglages ne passent jamais d'un client à l'autre. Claude ne reçoit ni messages, ni données, ni adresses, ni mots de passe : seulement la phrase, les réglages et les résultats."""
 import copy, importlib.util, json, os, time
 
 import numpy as np
@@ -73,9 +73,9 @@ def lire_creation(d):
 def resultats(v):
     """Depuis que cette configuration est en service."""
     depuis, r = (v.creation or {}).get("depuis", 0), {"utiles": 0, "inutiles": 0, "rates": 0}
-    for i, (vrai, _) in v.retours.items():
+    for i, (vrai, auteur) in v.retours.items():
         l = v.journal.lignes.get(i)
-        if l and instant(l["t"]) >= depuis:
+        if l and auteur == "responsable" and instant(l["t"]) >= depuis:
             if l["etat"] == "réveil":
                 r["utiles" if vrai else "inutiles"] += 1
             elif vrai:

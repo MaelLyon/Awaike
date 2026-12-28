@@ -1,12 +1,12 @@
 """Le cœur d'Awaike : des veilles vivantes. Une veille décrit un besoin et des sources ; elle reçoit des données, décide seule
 s'il faut réveiller un LLM, une application ou un workflow, puis apprend des réponses « utile » ou « inutile ».
 Le réseau, les règles et la validation viennent de poc_taches/veille.py."""
-import collections, copy, csv, datetime as dt, hashlib, hmac, importlib.util, json, math, os, re, secrets, shutil, sys, threading, time, weakref
+import collections, copy, csv, datetime as dt, hashlib, hmac, importlib.util, json, math, os, re, secrets, shutil, sys, threading, time, types, weakref
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
 import numpy as np
-import assistant, branchements, lexique, sens, simulation, texte, veille
+import assistant, branchements, lexique, sens, simulation, socle, texte, veille
 from moteur import Refus
 
 ENTREES_MAX, VEILLES_MAX, HISTORIQUE, REVEILS = 12, 50, 300, 50
@@ -18,6 +18,8 @@ GARDE = {"metrique": 5000, "texte": 200, "mots": 1000}
 ARCHIVE, ARCHIVE_JOURS = 10000, 30       # réceptions gardées pour rejouer le passé avec une autre configuration
 MESSAGES = ("mots", "texte")
 RECUES = ("metrique", *MESSAGES)
+TAILLES, PALIER = ([8], [16], [32], [8, 8]), 40      # réseaux comparés sur tes réponses, à 40 réponses, puis chaque fois qu'elles doublent
+FENETRE = dt.timedelta(days=1)          # une question par jour au plus : la plus hésitante de la journée
 MAINTENANT = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)      # heures internes en UTC
 
 
@@ -227,6 +229,8 @@ class Veille(veille.Tache):
     def __init__(s, cfg, dossier=None, essai=False, saas=False, ombre=False):
         s.ombre, s.variantes, s.infos, s.comparaison = ombre, {}, {}, None      # variantes : les mêmes données, d'autres réglages, et personne de prévenu
         s.duel = None                                           # démonstration : ce que chaque réseau du mélange aurait fait seul
+        s.question = s.candidat = s.fenetre = None              # le cas où le réseau a le plus hésité : à demander à la personne
+        s.socle, s.palier, s.essai_taille, s.marque_socle = None, PALIER, None, None
         s.quand, s.recu, s.choisis = [], collections.deque(maxlen=ARCHIVE), {}
         s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
         s.vus, s.creation = None, None                      # creation : la phrase de départ et ce qui avait été proposé (creation.py)
@@ -339,7 +343,7 @@ class Veille(veille.Tache):
         if s.dossier and s.modifiee:
             s.modifiee = False
             with open(s._f("donnees.json.tmp"), "w", encoding="utf8") as f:
-                json.dump({"flux": {n: [[epoque(t), v] for t, v in L] for n, L in s.flux.items()}, "memoires": s.memoires, "appels": s.appels}, f, ensure_ascii=False)
+                json.dump({"flux": {n: [[epoque(t), v] for t, v in L] for n, L in s.flux.items()}, "memoires": s.memoires, "appels": s.appels, "question": s.question, "candidat": s.candidat, "fenetre": s.fenetre, "palier": s.palier, "socle": s.marque_socle, "essai_taille": s.essai_taille}, f, ensure_ascii=False)
             os.replace(s._f("donnees.json.tmp"), s._f("donnees.json"))
 
     def _relire_donnees(s):
@@ -350,6 +354,9 @@ class Veille(veille.Tache):
                 if n in s.flux:
                     s.flux[n] = [(dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(tzinfo=None), v) for t, v in L]
             s.memoires, s.appels = d["memoires"], d["appels"]
+            s.question, s.candidat = ({**q} if (q := d.get(k)) and q["id"] in s.journal.lignes and q["id"] not in s.retours else None for k in ("question", "candidat"))
+            s.fenetre, s.palier, s.essai_taille = d.get("fenetre"), d.get("palier", PALIER), d.get("essai_taille")
+            s.marque_socle = d.get("socle")
 
     def _ecrire(s, genre, l, **plus):
         if s.dossier:
@@ -560,7 +567,78 @@ class Veille(veille.Tache):
             s.journal.precieuses.add(l["id"])
             s._ecrire("reveil", l, dossier=r)
             return s._ligne(l), r
+        s._hesiter(l)
         return s._ligne(l), None
+
+    def _hesiter(s, l):
+        """Retient le cas laissé dormir où le réseau a le plus hésité ; un jour plus tard, le demande. Une question à la fois."""
+        if s.essai or s.ombre or not s.reseau:
+            return
+        t = epoque(l["t"])
+        if s.fenetre is None:
+            s.fenetre, s.modifiee = t, True
+        if t - s.fenetre >= FENETRE.total_seconds():
+            s.fenetre, s.modifiee = t, True
+            if s.candidat:
+                s.question, s.candidat = s.candidat, None       # celle d'hier, restée sans réponse, laisse la place
+        if l["etat"] != "dort" or l["score"] is None or not 0.15 < l["score"] <= 0.5 or s.candidat and l["score"] < s.candidat["score"] + 0.02:
+            return
+        if any(abs(l["t"] - u) <= dt.timedelta(minutes=60) for u in s.quand[-3:]):
+            return                                              # le même événement a déjà réveillé
+        s.candidat, s.modifiee = {"id": l["id"], "t": t, "score": round(float(l["score"]), 3), "raisons": s.raisons(l) or [f"{branchements.clair(n)} : niveau {round(100 * float(x))} %." for n, x in zip(s.noms, l["X"]) if x > 0.05][:3]}, True
+        s.journal.precieuses.add(l["id"])
+        s.textes.setdefault(l["id"], s._messages(l["t"]))       # si elle est posée demain, les messages d'aujourd'hui seront peut-être partis
+        s._ecrire("temoin", l, textes=s.textes[l["id"]])
+
+    def passer(s, id):
+        """« Je ne sais pas » : la question s'en va, rien n'est appris."""
+        if not s.question or s.question["id"] != id:
+            raise Refus("cette question n'est plus posée")
+        s.question, s.modifiee = None, True
+
+    # ----- socle commun et taille -----
+    def poser_socle(s, n):
+        """-> True s'il a changé. Le réseau réapprend aussitôt, avec ou sans lui."""
+        pareil = n is None and s.socle is None and s.marque_socle is None or n is not None and s.socle is not None and all(np.array_equal(a, b) for a, b in zip(n, s.socle))
+        if pareil:
+            return False
+        s.socle, marque = n, n and hashlib.sha256(b"".join(a.tobytes() for a in n)).hexdigest()[:16]
+        if marque == s.marque_socle:                            # après un redémarrage : le réseau relu l'a déjà appris
+            return True
+        s.marque_socle, s.modifiee = marque, True
+        if s.apprendre():
+            return True
+        if s.socle:
+            s.reseau.apprendre([], [], [], s.importances, socle=s.socle_actuel())
+        else:
+            s.reseau.neuf()
+        s.garder_version(max(s.toutes_versions()) + 1)
+        return True
+
+    def socle_actuel(s):
+        if s.socle is None or socle.dement(s):
+            return None
+        return (*s.socle, socle.MASSE * socle.MOITIE / (len(s.retours) + socle.MOITIE))
+
+    def taille_a_essayer(s):
+        """Assez de réponses pour comparer plusieurs réseaux ? -> une copie à mesurer hors du verrou"""
+        oui, non = s._comptes()
+        if s.essai or s.ombre or not s.reseau or s.c.get("couches", "auto") != "auto" or oui + non < s.palier or min(oui, non) < 8:
+            return None
+        while s.palier <= oui + non:
+            s.palier *= 2
+        s.modifiee = True
+        ids = [i for i in s.retours if i in s.journal.lignes]
+        return types.SimpleNamespace(c=copy.deepcopy(s.c), retours={i: s.retours[i] for i in ids}, journal={i: dict(s.journal[i]) for i in ids}, sensibilite=s.sensibilite, importances=list(s.importances), bornes=lambda b=s.bornes(): b, couches=list(s.reseau.couches))
+
+    def adopter_taille(s, essai, E):
+        """Change seulement si un autre réseau fait nettement mieux que l'actuel : sinon, un écart de hasard suffirait."""
+        actuel, mieux = next(e for e in E if e["couches"] == essai.couches), min(E, key=lambda e: e["erreur"])
+        change = mieux is not actuel and actuel["ecart"] > 2 * actuel["marge"] and s.reseau.couches == essai.couches and s.c.get("couches", "auto") == "auto"
+        s.essai_taille, s.modifiee = {"reponses": len(essai.retours), "compares": [e["couches"] for e in E], "avant": essai.couches, "garde": mieux["couches"] if change else essai.couches}, True
+        if change:
+            s.taille(mieux["couches"])
+        return change
 
     def pareille(s, mere):
         """Mêmes entrées, même décision : elle partage alors le réseau de la veille en service, comme si on l'avait adoptée."""
@@ -689,14 +767,18 @@ class Veille(veille.Tache):
             raise Refus("« utile » doit être true ou false")
         if auteur not in ("responsable", "llm"):
             raise Refus("« auteur » doit être responsable ou llm")
+        avant = s.retours.get(id)
         s.retour(id, utile, auteur)
+        if auteur == "responsable" and s.question and s.question["id"] == id:
+            s.question, s.modifiee = None, True
         s.journal.precieuses.add(id)
         s.textes.setdefault(id, s._messages(s.journal[id]["t"]))
-        s._ecrire("retour", s.journal[id], utile=utile, auteur=auteur, textes=s.textes[id])
+        s._ecrire("retour", s.journal[id], utile=s.retours[id][0], auteur=s.retours[id][1], textes=s.textes[id])
         for c in s.variantes.values():
             c.juger_comme(s, s.journal[id]["t"], utile, auteur)
         oui, non = s._comptes()
-        return s.apprendre() if s.reseau and min(oui, non) >= 2 and oui + non >= A_PARTIR_DE and (oui + non) % s.tous_les == 0 else False
+        corrige = avant and avant[0] != s.retours[id][0]        # tu contredis le LLM, ou toi-même : le nombre de réponses ne bouge pas, mais il faut réapprendre
+        return s.apprendre() if s.reseau and min(oui, non) >= 2 and oui + non >= A_PARTIR_DE and (corrige or (oui + non) % s.tous_les == 0) else False
 
     def juger_comme(s, mere, t, utile, auteur):
         """Une variante d'une autre forme a son propre réseau : elle apprend des mêmes réponses."""
@@ -738,7 +820,7 @@ class Veille(veille.Tache):
             return super().apprendre(minimum)
         ids, X0 = list(s.retours), {}
         plis = {i: k % 4 for k, i in enumerate(sorted(ids, key=lambda i: (s.retours[i][0], i)))}
-        exemples = lambda n, sauf=None: [(z, s.retours[i][0], 1 / len(T[n]) if s.retours[i][0] else 1.0) for i, T in s.textes.items() if i in s.retours and n in T and plis[i] != sauf for z in T[n]]
+        exemples = lambda n, sauf=None: [(z, s.retours[i][0], (1 / len(T[n]) if s.retours[i][0] else 1.0) * s.POIDS[s.retours[i][1]]) for i, T in s.textes.items() if i in s.retours and n in T and plis[i] != sauf for z in T[n]]
         lexiques = {}
         for j, (n, x) in enumerate(s.c["entrees"].items()):
             if not s._apprend(x):
@@ -883,10 +965,14 @@ class Veille(veille.Tache):
     def _ligne(s, l):
         return {"id": l["id"], "t": epoque(l["t"]), "etat": l["etat"], "score": None if l["score"] is None else round(l["score"], 3), "X": [round(float(x), 3) for x in l["X"]], "M": [int(m) for m in l["M"]]}
 
+    def _repondu(s, r):
+        """L'avis d'un LLM ne remplace pas le tien : la question reste posée."""
+        return s.retours.get(r["reveil"], (None, None))[1] == "responsable"
+
     def resume(s):
         l = s.journal.derniers(1)
-        return {"nom": s.nom, "besoin": s.c["besoin"], "decision": s.c["decision"], "essai": s.essai, "dernier": s._ligne(l[0]) if l else None, "reveils": len(s.reveils), "a_juger": sum(r["reveil"] not in s.retours for r in s.reveils), "pause": s.c.get("pause", False),
-                "scores": [None if l["score"] is None else round(l["score"], 2) for l in s.journal.derniers(60)], "en_attente": [r for r in reversed(s.reveils) if r["reveil"] not in s.retours][:5],
+        return {"nom": s.nom, "besoin": s.c["besoin"], "decision": s.c["decision"], "essai": s.essai, "dernier": s._ligne(l[0]) if l else None, "reveils": len(s.reveils), "a_juger": sum(not s._repondu(r) for r in s.reveils), "question": s.question, "pause": s.c.get("pause", False),
+                "scores": [None if l["score"] is None else round(l["score"], 2) for l in s.journal.derniers(60)], "en_attente": [{**r, "avis_llm": s.retours.get(r["reveil"], (None,))[0]} for r in reversed(s.reveils) if not s._repondu(r)][:5],
                 "sources": sum("source" in x for x in s.c["entrees"].values()), "en_panne": [n for n, r in s.releves.items() if r.get("erreur")]}
 
     def progres(s):
@@ -899,10 +985,10 @@ class Veille(veille.Tache):
         J = [(s.journal[i], v) for i, (v, _) in s.retours.items() if i in s.journal.lignes and s.journal[i]["score"] is not None]
         accord = sum((s._avis(l["X"], l["M"]) > 0.5) == v for l, v in J) / len(J) if s.reseau and J else None
         return {**s.resume(), "config": branchements.masquer(s.c), "progres": s.progres(), "historique": [s._ligne(l) for l in s.journal.derniers(HISTORIQUE, depuis)], "derniers": {n: [{"t": epoque(t), "v": v if isinstance(v, float) else v[:300]} for t, v in f[-5:]] for n, f in s.flux.items() if f},
-                "liste": [{**r, "utile": s.retours.get(r["reveil"], (None,))[0]} for r in reversed(s.reveils)], "a_relire": s.a_relire_un_peu() if s.reseau else [], "consignes": s.consignes[-20:], "pourquoi": s.pourquoi(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "raisons": s.raisons(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "mots_appris": s.mots_appris(), "vierge": s.vierge(),
+                "liste": [{**r, "utile": s.retours[r["reveil"]][0] if s._repondu(r) else None, "avis_llm": s.retours[r["reveil"]][0] if r["reveil"] in s.retours and not s._repondu(r) else None} for r in reversed(s.reveils)], "a_relire": s.a_relire_un_peu() if s.reseau else [], "consignes": s.consignes[-20:], "pourquoi": s.pourquoi(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "raisons": s.raisons(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "mots_appris": s.mots_appris(), "vierge": s.vierge(),
                 "nourries": {n: racine(s.c["entrees"], n) for n, x in s.c["entrees"].items() if x["type"] in RECUES}, "niveaux": s.mesures(),
                 "releves": {n: {k: r.get(k) for k in ("dernier", "erreur")} for n, r in s.releves.items()},
-                "duel": s.duel, "apprentissage": {"oui": oui, "non": non, "minimum": A_PARTIR_DE, "accord": accord, "version": s.version, "versions": s.toutes_versions()} if s.reseau else None}
+                "duel": s.duel, "apprentissage": {"oui": oui, "non": non, "minimum": A_PARTIR_DE, "accord": accord, "version": s.version, "versions": s.toutes_versions(), "socle": s.socle is not None, "taille": s.essai_taille} if s.reseau else None}
 
     def mesures(s):
         """Pour chaque mesure de sens : le message qui explique son niveau (à défaut le dernier lu), à corriger au besoin."""
@@ -968,7 +1054,7 @@ class Veilles:
     def _init_veilles(s):
         s.veilles, s.ferme, s.horloge, s.essai_en_cours, s.client, s.adresse = {}, False, None, False, "-", os.environ.get("AWAIKE_ADRESSE", "").rstrip("/")
         s.lectures, s.envois, s.purge, s.atelier = ThreadPoolExecutor(4), ThreadPoolExecutor(4), weakref.WeakKeyDictionary(), threading.Lock()
-        s.secret = secrets.token_bytes(32)
+        s.secret, s.taille_en_cours = secrets.token_bytes(32), False
         if s.dossier:
             f = os.path.join(s.dossier, "secret")
             if not os.path.exists(f):
@@ -1012,11 +1098,13 @@ class Veilles:
             with s.verrou:
                 garder = time.monotonic() - garde >= 15
                 garde = time.monotonic() if garder else garde
+                s._tour_socle()
                 for v in list(s.veilles.values()):
                     if s.ferme or v.essai:
                         continue
                     try:
                         s._battre_une(v)
+                        s._essayer_tailles(v)
                         if garder:
                             v.garder_donnees()
                         if MAINTENANT() - s.purge.get(v, EPOQUE) > dt.timedelta(hours=6):
@@ -1024,6 +1112,27 @@ class Veilles:
                             v.purger(MAINTENANT())
                     except Exception as e:                  # une veille en difficulté n'arrête pas les autres
                         print("veille", v.nom, ":", repr(e), file=sys.stderr)
+
+    def _essayer_tailles(s, v):
+        """Une vingtaine de secondes de calcul, dans un fil à part, une veille à la fois."""
+        essai = None if s.taille_en_cours else v.taille_a_essayer()
+        if not essai:
+            return
+        s.taille_en_cours = True
+
+        def travail():
+            try:
+                L = [list(c) for c in TAILLES]
+                E = veille.comparer_tailles(essai, L + [essai.couches] * (essai.couches not in L), souffler=lambda: time.sleep(0.02))
+                with s.verrou:
+                    if s.veilles.get(v.nom) is v and v.c["entrees"].keys() == essai.c["entrees"].keys():
+                        v.adopter_taille(essai, E)
+                        s._bouge()
+            except Exception as e:
+                print("taille de", v.nom, ":", repr(e), file=sys.stderr)
+            finally:
+                s.taille_en_cours = False
+        threading.Thread(target=travail, daemon=True).start()
 
     def _battre_une(s, v):
         for n, x in v.c["entrees"].items():
@@ -1206,7 +1315,8 @@ class Veilles:
             v.garder_creation(creation)
             s._lancer_horloge()
             s._bouge()
-            return v, True
+        s.rafraichir_socle([nom])
+        return v, True
 
     def _suite(s, v, r):
         """Prévient qui il faut, sans bloquer le service."""
@@ -1233,7 +1343,11 @@ class Veilles:
                                 raise ValueError("limite du jour atteinte, Claude n'a pas été appelé")
                             v.appels, v.modifiee = {jour: v.appels.get(jour, 0) + 1}, True
                             v.garder_donnees()
-                        r["reponse"] = branchements.demander_a_claude(x, r)
+                        r["reponse"], utile = branchements.lire_avis(branchements.demander_a_claude(x, r))
+                        if utile is not None:
+                            with s.verrou:
+                                if s.veilles.get(v.nom) is v and r["reveil"] in v.journal.lignes:
+                                    v.juger(r["reveil"], utile, "llm")      # compte moitié moins que toi, et s'efface devant ta réponse
                     else:
                         branchements.envoyer(x, r, s.mode == "saas", s.signer("webhook", v.nom).encode(), lien)
                     etat = "transmis"
@@ -1253,7 +1367,7 @@ class Veilles:
     def _traiter_veilles(s, methode, chemin, d, q, entier):
         if (methode, chemin) == ("GET", "/veilles"):
             return 200, {"veilles": [v.resume() for v in s.veilles.values()]}
-        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)(?:/(donnees|reveils|retours|reglages|consignes|apprendre|version|reseau|rejouer|oubli|mesures))?", chemin)
+        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)(?:/(donnees|reveils|retours|reglages|consignes|apprendre|version|reseau|rejouer|oubli|mesures|question))?", chemin)
         if not m:
             return 404, {"erreur": "adresse inconnue, voir docs/API.md"}
         v, quoi = s.veilles.get(m[1]), (methode, m[2])
@@ -1283,6 +1397,9 @@ class Veilles:
             return 200, {"evaluation": e, "reveil": r and {k: x for k, x in r.items() if k != "envoi"}}
         if quoi == ("POST", "retours"):
             return 200, {"ok": True, "appris": v.juger(d.get("id"), d.get("utile"), d.get("auteur", "responsable"))}
+        if quoi == ("POST", "question"):
+            v.passer(d.get("passer"))
+            return 200, {"ok": True}
         if quoi == ("POST", "oubli"):
             q = d.get("quand")
             if q is not None and (isinstance(q, bool) or not isinstance(q, (int, float)) or not 0 <= q < 1e11):

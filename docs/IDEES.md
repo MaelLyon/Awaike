@@ -20,7 +20,7 @@ Rien ici n'est commencé, sauf mention. Effort : S (quelques heures), M (quelque
 
 ## Mieux apprendre
 
-- Le LLM réveillé juge lui-même si c'était utile ; la personne garde le dernier mot. (S)
+- Mesurer le socle commun, l'avis du LLM et la question du jour sur de vraies veilles : ils n'ont été mesurés que sur des données fictives. (M)
 
 ## Pour le SaaS
 

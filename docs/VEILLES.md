@@ -139,6 +139,24 @@ Une variante qui a les mêmes indices partage le réseau en service. Sinon elle 
 
 **Vie privée** : pour rejouer le passé, le service garde ce que chaque veille reçoit, messages compris, dans `recu.jsonl` : 30 jours et 10 000 réceptions au plus, sur la machine du service. Supprimer la veille déplace ses fichiers dans `veilles_supprimees`. L'adresse de l'atelier donne accès à des extraits de ces messages : la traiter comme un mot de passe.
 
+## Apprendre plus vite
+
+**Une question par jour.** Quand le réseau hésite et te laisse dormir, la veille garde le cas le plus hésitant de la journée et te demande le lendemain s'il fallait te réveiller. Une seule question à la fois ; « Je ne sais pas » ne lui apprend rien.
+
+**L'avis du LLM réveillé.** Avec la sortie `claude`, Claude dit aussi si le réveil était utile. Un autre agent peut le faire par `POST /veilles/{nom}/retours` avec `"auteur": "llm"`. Cet avis compte moitié moins que le tien, le réveil reste à juger, et ta réponse le remplace. Un message reçu peut chercher à influencer cet avis : c'est une raison de plus pour ne pas le croire autant que toi.
+
+**La taille du réseau.** Avec `couches: auto`, la veille compare quatre réseaux (8, 16, 32 neurones, et 8 puis 8) sur tes réponses, à 40 réponses puis chaque fois qu'elles doublent. Elle n'en change que si un autre fait nettement mieux. L'onglet Réseau dit ce qui a été retenu.
+
+### Le socle commun
+
+En SaaS seulement, et seulement si tu coches « Apprendre avec les autres », en bas de la vue d'ensemble. C'est décoché au départ. Sans ton accord, tu ne donnes rien et tu ne reçois rien.
+
+- **Ce qui sert aux autres** : le genre de chaque indice (nombre, mots, horaire…, et s'il réveille ou retient), son niveau de 0 à 1 arrondi au dixième, et ta réponse. Jamais un message, un mot appris, un nom, une adresse, une date, ni l'avis d'un LLM.
+- **Qui en profite** : une veille qui a exactement les mêmes genres d'indices, dès que trois autres clients d'accord en ont une. 50 réponses par client au plus, pour que personne ne pèse trop.
+- **Tes réponses prennent le dessus** : le socle pèse deux fois moins après 20 réponses. Dès 6 réponses, s'il se trompe plus que le réseau de départ, il est écarté.
+- **Rien n'est recopié** : les réponses restent dans le dossier de leur client. Si tu retires ton accord, elles sortent des autres réseaux dans les six heures.
+- **Limite** : « mêmes genres d'indices » ne veut pas dire « même métier ». Un réseau garde aussi une trace diffuse de ce qui l'a entraîné, sans qu'on puisse y lire une réponse directement.
+
 ## Limites
 
 - 12 indices et 50 veilles par client.

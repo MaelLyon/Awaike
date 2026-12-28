@@ -94,6 +94,29 @@ Entraîner le réseau neuf sur des situations écrites d'avance (« site en pann
 
 **Écarté** : au mieux aucun gain net, au pire du bruit en plus. Les situations écrites par Claude servent donc à vérifier une veille, pas à l'entraîner.
 
+## Question du jour, avis d'un LLM, taille, socle commun
+
+`recherche/leviers.py`, quatre métiers fictifs, périodes de six semaines jugées sur les trois dernières. Écarts à 95 % avec la première ligne de chaque groupe ; beaucoup sont dans la marge d'erreur.
+
+| | Besoins vus | Réveils inutiles |
+|---|---|---|
+| **une question par jour** (gardé), 12 périodes | 83 % | 17,6 |
+| aucune question | −4 ± 6 points | +1,8 ± 6,0 |
+| deux par jour | +2 ± 2 points | −2,0 ± 2,8 |
+| **une personne qui répond 3 fois sur 10**, 12 périodes | 74 % | 23,9 |
+| avec un LLM qui se trompe 15 fois sur 100, poids ½ (gardé) | +5 ± 8 points | −6,8 ± 7,3 |
+| avec un LLM qui se trompe 30 fois sur 100, poids ½ | +5 ± 6 points | −4,2 ± 5,4 |
+| **taille fixe de 16**, 8 périodes | 87 % | 15,8 |
+| le plus petit réseau aussi bon | 0 | +0,5 ± 0,8 |
+| changer seulement pour un gain net (gardé) | 0 | +0,5 ± 1,0 |
+| **veille seule**, 8 périodes | 84 % | 21,6 |
+| socle de trois clients du même métier (gardé) | −3 ± 4 points | −7,5 ± 3,8 |
+| socle à l'envers, écarté dès 6 réponses | −2 ± 8 points | −6,6 ± 3,9 |
+
+- **Le socle commun est le seul gain net** : environ un tiers de réveils inutiles en moins, et +6 ± 3 points de besoins vus les deux premières semaines. C'est bien moins que l'essai idéal (7,3 → 1,7), qui n'avait qu'un métier et des réponses toujours justes.
+- **Un socle à l'envers fait beaucoup de dégâts au début** : +99 réveils inutiles en deux semaines, avant que les réponses de la personne ne l'écartent. D'où le tri des clients dont les réponses contredisent le bon sens, et les trois clients au minimum. Ce tri est testé (`debat/test_leviers.py`), mais son effet n'a pas été mesuré sur ces périodes.
+- **La taille n'apporte rien** ici. La règle prudente est gardée pour les veilles qui auront beaucoup de réponses.
+
 ## Refaire les mesures
 
 ```bash

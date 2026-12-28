@@ -30,7 +30,7 @@ jobs:
       - run: pip install '.[claude]' aiosmtpd
       - name: Tests
         run: |
-          for t in veilles variantes creation recherche assistant branchements modes debat; do
+          for t in veilles variantes creation leviers recherche assistant branchements modes debat; do
             echo "::group::$t"; python debat/test_$t.py; echo "::endgroup::"
           done
           node poc_taches/test_front.js
