@@ -11,7 +11,7 @@ RACINE = os.path.dirname(ICI)
 ACCUEIL = next(d for d in (os.path.join(RACINE, "awaike"), RACINE) if os.path.exists(os.path.join(d, "veilles.py")))      # dépôt, ou paquet installé
 sys.path[:0] = [ICI, ACCUEIL]
 import moteur, partie_simulee, sens, variantes, veilles
-import assistant
+import creation
 from moteur import Refus
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
@@ -26,7 +26,7 @@ class Trop(Refus):
     """Limite atteinte (429)."""
 
 
-class Service(veilles.Veilles, variantes.Variantes):
+class Service(veilles.Veilles, variantes.Variantes, creation.Creations):
     """Les veilles, les parties du module débat et les compteurs d'UNE application cliente. Utilisable sans HTTP : voir le paquet « awaike »."""
 
     def __init__(s, dossier=None, mode="local", nom=None, limites=None):
@@ -38,6 +38,7 @@ class Service(veilles.Veilles, variantes.Variantes):
         if dossier and os.path.exists(os.path.join(dossier, "usage.json")):
             with open(os.path.join(dossier, "usage.json"), encoding="utf8") as f:
                 s.usage = json.load(f)
+        s.anciennes, s.appels_creation = [], {}             # sans dossier, ces notes restent en mémoire
         s._init_veilles()
 
     # ----- compteurs -----
@@ -64,7 +65,7 @@ class Service(veilles.Veilles, variantes.Variantes):
         d = sorted(s.durees)
         oui = sum(r["Y"] for r in s.cerveau.retours)
         return {"ok": True, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "oui": oui, "parties": len(s.parties), "veilles": len(s.veilles), "mode": s.mode, "nom": s.nom, "depuis": round(time.time() - s.debut), "maintenant": round(time.time(), 2),
-                "calcul_ms": {"moyen": round(sum(d) / len(d), 2), "p95": round(d[int(len(d) * 0.95)], 2)} if d else None, "usage": s.usage, "limites": s.limites, "conserve": bool(s.dossier)}
+                "calcul_ms": {"moyen": round(sum(d) / len(d), 2), "p95": round(d[int(len(d) * 0.95)], 2)} if d else None, "usage": s.usage, "limites": s.limites, "conserve": bool(s.dossier), "claude": creation.pret()}
 
     # ----- parties -----
     def creer(s, d, essai=False):
@@ -135,12 +136,15 @@ class Service(veilles.Veilles, variantes.Variantes):
             with s.verrou:
                 return 200, s.sante()
         if (methode, chemin) == ("POST", "/veilles"):
-            v, neuve = s.poser(d)
+            note = creation.lire_creation(d.pop("creation", None))
+            v, neuve = s.poser(d, creation=note)
             return (201 if neuve else 200), {"nom": v.nom, "creee": neuve}
         if (methode, chemin) == ("POST", "/proposer"):
             if not isinstance(d.get("phrase"), str) or not 0 < len(d["phrase"].strip()) <= 1000:
                 raise Refus("« phrase » : décrire le besoin en 1000 caractères au plus")
-            return 200, assistant.proposer(d["phrase"], list(s.veilles), veilles.sens_disponible())
+            if not isinstance(d.get("llm", False), bool):
+                raise Refus("« llm » doit être true ou false")
+            return 200, s.proposer(d["phrase"], d.get("llm", False))
         m = re.fullmatch(r"/veilles/([a-z0-9_-]+)/passe", chemin)
         if methode == "POST" and m:
             return 200, s.passe(m[1], d)

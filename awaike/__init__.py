@@ -10,7 +10,7 @@ import asyncio, importlib, os, sys, threading, time
 
 _ICI = os.path.dirname(os.path.abspath(__file__))
 _BASE = _ICI if os.path.isdir(os.path.join(_ICI, "debat")) else os.path.dirname(_ICI)      # installé avec pip, ou lancé depuis le dépôt
-_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "variantes", "lexique", "sens", "assistant", "branchements", "texte", "simulation")
+_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "variantes", "creation", "lexique", "sens", "assistant", "branchements", "texte", "simulation")
 
 
 def _charger():
@@ -50,6 +50,10 @@ class Awaike:
             with open(config, encoding="utf8") as f:
                 config = yaml.safe_load(f)
         return Veille(s, s.service.poser(config, au_reveil)[0].nom)
+
+    def proposer(s, phrase, llm=False):
+        """Une phrase -> {config, …} à relire, puis à donner à veille(). llm=True : écrite par Claude, appel payant (docs/VEILLES.md)."""
+        return s._appel("POST", "/proposer", {"phrase": phrase, "llm": llm})
 
     # ----- module débat : plusieurs agents, un seul prend la parole -----
     def creer_partie(s, joueurs, reglages=None):

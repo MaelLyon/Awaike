@@ -75,6 +75,9 @@ Quand plusieurs agents IA écoutent la même conversation, ce module choisit leq
 .venv/bin/python debat/test_assistant.py
 ```
 ```bash
+.venv/bin/python debat/test_creation.py
+```
+```bash
 .venv/bin/python debat/test_branchements.py        # demande aussi : pip install anthropic aiosmtpd, et openssl
 ```
 ```bash

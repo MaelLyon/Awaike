@@ -5,7 +5,7 @@ COPY pyproject.toml README.md ./
 COPY awaike awaike
 COPY debat debat
 COPY poc_taches poc_taches
-RUN pip install --no-cache-dir . && rm -rf /source/* && useradd -m awaike && mkdir /donnees && chown awaike /donnees
+RUN pip install --no-cache-dir '.[claude]' && rm -rf /source/* && useradd -m awaike && mkdir /donnees && chown awaike /donnees
 USER awaike
 WORKDIR /donnees
 ENV AWAIKE_DOSSIER=/donnees OMP_NUM_THREADS=1 PYTHONUNBUFFERED=1

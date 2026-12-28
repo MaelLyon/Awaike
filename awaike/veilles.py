@@ -28,6 +28,11 @@ def epoque(t):
     return round(t.replace(tzinfo=dt.timezone.utc).timestamp(), 2)
 
 
+def instant(t):
+    """Sans arrondi : de quoi dire ce qui est venu avant ou après un changement."""
+    return (t - EPOQUE).total_seconds()
+
+
 def racine(E, n):
     """Le message que lit une entrée : le sien, ou celui qu'elle partage avec d'autres mesures."""
     return E[n].get("message", n) if n in E else n
@@ -224,7 +229,7 @@ class Veille(veille.Tache):
         s.duel = None                                           # démonstration : ce que chaque réseau du mélange aurait fait seul
         s.quand, s.recu, s.choisis = [], collections.deque(maxlen=ARCHIVE), {}
         s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
-        s.vus = None
+        s.vus, s.creation = None, None                      # creation : la phrase de départ et ce qui avait été proposé (creation.py)
         s.lexiques, s.textes = {}, {}                       # mots appris ; messages présents lors des cas jugés
         s.releves, s.memoires, s.fonctions, s.appels, s.modifiee = {}, {}, {}, {}, False      # état des sources ; appels payants du jour
         super().__init__(verifier(cfg, saas), dossier, dict.fromkeys(("agent_llm", "workflow_n8n", "application", "webhook"), s._noter))
@@ -232,6 +237,7 @@ class Veille(veille.Tache):
         if dossier:
             s._relire()
             s._relire_donnees()
+            s._relire_creation()
             s._garder_config()
             if not ombre:
                 s._relire_archive()
@@ -248,6 +254,20 @@ class Veille(veille.Tache):
             with open(os.open(s._f("config.json.tmp"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf8") as f:      # elle peut contenir des mots de passe
                 json.dump(s.c, f, ensure_ascii=False, indent=1)
             os.replace(s._f("config.json.tmp"), s._f("config.json"))
+
+    def garder_creation(s, d):
+        s.creation = d
+        if s.dossier and d:
+            with open(os.open(s._f("creation.json"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf8") as f:
+                json.dump(d, f, ensure_ascii=False)
+
+    def _relire_creation(s):
+        if os.path.exists(s._f("creation.json")):
+            try:
+                with open(s._f("creation.json"), encoding="utf8") as f:
+                    s.creation = json.load(f)
+            except ValueError:                              # une note abîmée ne gêne pas la veille
+                print(f"creation.json de « {s.nom} » illisible", file=sys.stderr)
 
     def _archiver(s, t, d):
         """Ce qui a été reçu, tel quel, pour pouvoir rejouer le passé avec d'autres réglages."""
@@ -1164,7 +1184,7 @@ class Veilles:
         jours = max((L[-1][0] - L[0][0]).total_seconds() / 86400, 1 / 24)
         return {"lignes": len(L), "ignorees": ignorees, "depuis": epoque(L[0][0]), "jusque": epoque(L[-1][0]), "reveils": n, "par_semaine": round(7 * n / max(jours, 7), 1), "exemples": [{k: r[k] for k in ("t", "score", "raisons")} for r in w.reveils[-5:][::-1]], "garde": garder}
 
-    def poser(s, cfg, au_reveil=None):
+    def poser(s, cfg, au_reveil=None, creation=None):
         """Crée la veille, ou met à jour celle du même nom. Le pré-entraînement (une à deux secondes) se fait hors du verrou."""
         ancienne = s.veilles.get(cfg.get("tache")) if isinstance(cfg, dict) and isinstance(cfg.get("tache"), str) else None
         cfg = verifier(branchements.demasquer(cfg, ancienne and ancienne.c), s.mode == "saas")
@@ -1183,6 +1203,7 @@ class Veilles:
                 raise Refus("cette veille vient d'être créée")
             v = s.veilles[nom] = Veille(cfg, s.dossier and os.path.join(s.dossier, "veilles", nom), saas=s.mode == "saas")
             v.au_reveil = au_reveil
+            v.garder_creation(creation)
             s._lancer_horloge()
             s._bouge()
             return v, True
@@ -1246,6 +1267,7 @@ class Veilles:
             n = entier(q, "apres") if "apres" in q else -1
             return 200, {"reveils": [r for r in v.reveils if r["reveil"] > n]}
         if quoi == ("DELETE", None):
+            s.retenir(v, "supprimée")
             del s.veilles[v.nom]
             if v.dossier:                                   # les données sont mises de côté, pas effacées
                 cible = os.path.join(s.dossier, "veilles_supprimees")

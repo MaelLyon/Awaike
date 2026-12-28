@@ -7,7 +7,7 @@ Rien ici n'est commencé, sauf mention. Effort : S (quelques heures), M (quelque
 | Idée | Ce que ça apporte | Effort |
 |---|---|---|
 | **Une vraie source, un vrai besoin, pendant deux semaines** | La première preuve hors simulation | M |
-| **Comprendre n'importe quelle phrase** avec un LLM. Aujourd'hui, des règles gratuites reconnaissent les cas courants | Un seul appel payant par veille | S |
+| **Mesurer la création par Claude** sur de vraies phrases, avec et sans veilles passées. Elle existe, mais n'a été testée que face à un faux Claude | Savoir s'il s'améliore vraiment | S |
 | **Connexion Google, Microsoft et Slack** en un clic, base SQL | Brancher sa messagerie sans mot de passe d'application | L |
 | **Mesurer l'économie** : appels évités et coût, face à un LLM appelé à chaque nouveauté | L'argument de vente | S |
 

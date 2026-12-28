@@ -81,6 +81,19 @@ Par métier, avant puis maintenant (vus, inutiles) :
 - Le mélange est montré dans la démonstration. Les vraies veilles gardent une couche de 16.
 - Cinq indices et quelques dizaines de réponses, c'est peu : la conclusion pourrait changer avec bien plus de données.
 
+## Nombre de neurones, situations écrites d'avance
+
+Mêmes données fictives, une seule couche, 60 périodes de trois semaines : 8, 16, 32 et 64 neurones font jeu égal (7,1 à 7,5 réveils inutiles) ; 0, 2 et 4 en font environ trois de plus. Choisir la taille n'apporte donc rien ici.
+
+Entraîner le réseau neuf sur des situations écrites d'avance (« site en panne : réveille », « ticket isolé : non »), 30 périodes, écart avec le réseau habituel :
+
+| | Réveils inutiles en trois semaines |
+|---|---|
+| cinq situations de bon sens | 7,8 → 10,4 (+2,6 ± 1,1) |
+| les mêmes, plus le piège exact de la simulation | 7,8 → 6,9 (−0,9 ± 1,2) |
+
+**Écarté** : au mieux aucun gain net, au pire du bruit en plus. Les situations écrites par Claude servent donc à vérifier une veille, pas à l'entraîner.
+
 ## Refaire les mesures
 
 ```bash

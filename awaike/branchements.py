@@ -437,6 +437,14 @@ def demander_des_variantes(faits, demande, nombre):
     return [x for x in L if isinstance(x, dict)][:nombre]
 
 
+def demander_une_veille(systeme, demande):
+    """Appel PAYANT, sur clic seulement. -> la réponse brute, vérifiée par creation.py"""
+    modele = os.environ.get("AWAIKE_MODELE")
+    if not modele:
+        raise ValueError("définir AWAIKE_MODELE, le nom du modèle à appeler")
+    return _claude(modele, systeme, demande)
+
+
 def _email(s, texte):
     adresse = os.environ.get("AWAIKE_SMTP")              # smtp://utilisateur:motdepasse@serveur:587
     if not adresse:
