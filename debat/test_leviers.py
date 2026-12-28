@@ -1,4 +1,4 @@
-"""Les quatre leviers : question du jour, avis d'un LLM, taille du réseau, socle commun entre clients d'accord."""
+"""Les quatre leviers, et la mesure de ce qu'ils apportent : question du jour, avis d'un LLM, taille du réseau, socle commun entre clients d'accord."""
 import copy, datetime as dt, json, os, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
@@ -180,7 +180,9 @@ with tempfile.TemporaryDirectory() as d:
     c["tache"], c["entrees"]["nuit"] = "autre", {"type": "heure", "plage": "20:00-07:00", "importance": 0.3}
     neuf.poser(c)
     assert neuf.veilles["autre"].socle is None
-    assert _M["serveur"].Service(neuf.dossier, "saas").accord is True and neuf.sante()["partage"] == {"accord": True}
+    relu = _M["serveur"].Service(neuf.dossier, "saas")
+    relu.fermer()
+    assert relu.accord is True and neuf.sante()["partage"] == {"accord": True}
     refuse(lambda: neuf.partager("oui"), "accord")
     refuse(lambda: _M["serveur"].Service().traiter("POST", "/partage", {"accord": True}), "SaaS")
 
@@ -192,3 +194,50 @@ with tempfile.TemporaryDirectory() as d:
     for k in K:
         k.fermer()
 print("socle commun : OK")
+
+# ----- chaque changement aide-t-il ? -----
+I = _M["impact"]
+assert I._hasard(0, 0) == 1 and I._hasard(5, 5) == 1 and abs(I._hasard(0, 8) - 2 / 256) < 1e-12
+
+
+def cas(n, besoin, g, llm=None):
+    """n réponses d'une personne ; llm : ce qu'un LLM dit d'autres cas, jamais jugés par elle"""
+    v = V.Veille(copy.deepcopy(CFG))
+    for _ in range(n):
+        remplir(v, 1, besoin, g)
+        if llm:
+            remplir(v, 2, llm, g, "llm")
+    return v
+
+
+tickets = lambda X: X[1] > 0.45                                 # au départ, la veille croit surtout la latence : elle a tout à apprendre
+levier = lambda r, nom: next(x for x in r["leviers"] if x["nom"] == nom)
+r = I.mesurer(I.copier(cas(80, tickets, np.random.default_rng(1))))
+x = levier(r, "reponses")
+assert r["jugees"] == 80 and x["verdict"] == "aide" and x["mieux"] > x["moins"] and [z["nom"] for z in r["leviers"]] == ["reponses"], r
+x = levier(I.mesurer(I.copier(cas(80, tickets, np.random.default_rng(2), llm=lambda X: not tickets(X)))), "llm")
+assert x["verdict"] == "gene" and sum(x["sans"].values()) < sum(x["avec"].values()), x      # un LLM qui répond à l'envers est démasqué
+x = levier(I.mesurer(I.copier(cas(40, tickets, np.random.default_rng(3), llm=tickets))), "llm")
+assert x["verdict"] != "gene", x
+with tempfile.TemporaryDirectory() as d:
+    v = V.Veille(copy.deepcopy(CFG), d)
+    remplir(v, 19, tickets, np.random.default_rng(4))
+    assert v.impact_a_mesurer() is None
+    v.donner({"latence": 100}, H(500))
+    i = v.journal.derniers(1)[0]["id"]
+    v.question = {"id": i}
+    v.juger(i, False, "llm")
+    assert v.impact_a_mesurer() is None                         # l'avis d'un LLM ne juge personne
+    v.juger(i, True)
+    e = v.impact_a_mesurer()
+    assert len(e.L) == 20 and sum(l.question for l in e.L) == 1 and e.llm == [(False, True)] and v.a_mesurer == 40 and v.impact_a_mesurer() is None
+    v.impact = {**I.mesurer(e), "t": 0}
+    v.garder_donnees()
+    w = V.Veille(copy.deepcopy(CFG), d)
+    assert w.posees == {i} and w.avis_llm == {i: False} and w.retours[i] == (True, "responsable") and w.a_mesurer == 40
+    assert w.detail()["apprentissage"]["impact"] == json.loads(json.dumps(v.impact)) and {x["nom"] for x in w.impact["leviers"]} == {"reponses", "question"}
+a = {"jugees": 30, "leviers": [{"nom": "llm", "avec": {"inutiles": 1, "rates": 0}, "sans": {"inutiles": 5, "rates": 1}, "mieux": 5, "moins": 0, "verdict": "incertain"}], "llm": {"compares": 4, "d_accord": 3}}
+assert I.reunir([a, None]) is None
+z = I.reunir([a, a])                                            # seules, elles ne prouvent rien ; ensemble, si
+assert z["leviers"][0]["verdict"] == "aide" and z["leviers"][0]["sans"] == {"inutiles": 10, "rates": 2} and z["jugees"] == 60 and z["llm"] == {"compares": 8, "d_accord": 6} and a["leviers"][0]["mieux"] == 5
+print("mesure de l'impact : OK")

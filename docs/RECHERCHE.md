@@ -96,26 +96,52 @@ Entraîner le réseau neuf sur des situations écrites d'avance (« site en pann
 
 ## Question du jour, avis d'un LLM, taille, socle commun
 
-`recherche/leviers.py`, quatre métiers fictifs, périodes de six semaines jugées sur les trois dernières. Écarts à 95 % avec la première ligne de chaque groupe ; beaucoup sont dans la marge d'erreur.
+`recherche/leviers.py`, quatre métiers fictifs, périodes de six semaines jugées sur les trois dernières. Écarts à 95 % avec la première ligne de chaque groupe.
 
 | | Besoins vus | Réveils inutiles |
 |---|---|---|
-| **une question par jour** (gardé), 12 périodes | 83 % | 17,6 |
-| aucune question | −4 ± 6 points | +1,8 ± 6,0 |
-| deux par jour | +2 ± 2 points | −2,0 ± 2,8 |
-| **une personne qui répond 3 fois sur 10**, 12 périodes | 74 % | 23,9 |
-| avec un LLM qui se trompe 15 fois sur 100, poids ½ (gardé) | +5 ± 8 points | −6,8 ± 7,3 |
-| avec un LLM qui se trompe 30 fois sur 100, poids ½ | +5 ± 6 points | −4,2 ± 5,4 |
+| **une question par jour** (gardé), 30 périodes | 81 % | 18,4 |
+| aucune question | −3 ± 4 points | +1,7 ± 3,7 |
+| deux par jour | +4 ± 3 points | −1,2 ± 2,5 |
+| **une personne qui répond 3 fois sur 10**, 30 périodes | 77 % | 26,2 |
+| avec un LLM qui se trompe 15 fois sur 100, poids ½ (gardé) | +1 ± 4 points | −9,2 ± 4,0 |
+| avec un LLM qui se trompe 30 fois sur 100, poids ½ | +1 ± 5 points | −5,8 ± 5,4 |
 | **taille fixe de 16**, 8 périodes | 87 % | 15,8 |
 | le plus petit réseau aussi bon | 0 | +0,5 ± 0,8 |
 | changer seulement pour un gain net (gardé) | 0 | +0,5 ± 1,0 |
-| **veille seule**, 8 périodes | 84 % | 21,6 |
-| socle de trois clients du même métier (gardé) | −3 ± 4 points | −7,5 ± 3,8 |
-| socle à l'envers, écarté dès 6 réponses | −2 ± 8 points | −6,6 ± 3,9 |
+| **veille seule**, 24 périodes | 83 % | 17,9 |
+| socle de trois clients du même métier (gardé) | 0 ± 3 points | −3,6 ± 2,4 |
+| socle à l'envers, écarté dès 6 réponses | 0 ± 4 points | +1,0 ± 4,7 |
 
-- **Le socle commun est le seul gain net** : environ un tiers de réveils inutiles en moins, et +6 ± 3 points de besoins vus les deux premières semaines. C'est bien moins que l'essai idéal (7,3 → 1,7), qui n'avait qu'un métier et des réponses toujours justes.
-- **Un socle à l'envers fait beaucoup de dégâts au début** : +99 réveils inutiles en deux semaines, avant que les réponses de la personne ne l'écartent. D'où le tri des clients dont les réponses contredisent le bon sens, et les trois clients au minimum. Ce tri est testé (`debat/test_leviers.py`), mais son effet n'a pas été mesuré sur ces périodes.
+- Une première série, de 8 à 12 périodes, donnait le socle commun meilleur qu'il n'est (−7,5) et laissait l'avis du LLM dans la marge d'erreur. Ces chiffres-ci la remplacent, sauf pour la taille.
+- **L'avis du LLM est le gain le plus net** quand la personne répond peu : un tiers de réveils inutiles en moins, s'il se trompe rarement. En contrepartie, −3 ± 3 points de besoins vus les deux premières semaines. Le LLM est simulé : son vrai taux d'erreur se lira dans la mesure ci-dessous.
+- **Le socle commun aide** : un cinquième de réveils inutiles en moins, et +6 ± 3 points de besoins vus les deux premières semaines.
+- **La question du jour** : l'écart avec « aucune question » reste dans la marge d'erreur. Deux par jour font voir un peu plus de besoins, pour deux fois plus de dérangement : une seule est gardée.
+- **Un socle à l'envers fait beaucoup de dégâts au début** : +102 réveils inutiles en deux semaines, avant que les réponses de la personne ne l'écartent. D'où le tri des clients dont les réponses contredisent le bon sens, et les trois clients au minimum. Ce tri est testé (`debat/test_leviers.py`), mais son effet n'a pas été mesuré sur ces périodes.
 - **La taille n'apporte rien** ici. La règle prudente est gardée pour les veilles qui auront beaucoup de réponses.
+
+## Mesurer sur de vraies veilles
+
+`awaike/impact.py` rejoue les réponses d'une personne, avec et sans chaque aide (voir [VEILLES.md](VEILLES.md#est-ce-que-ça-aide-vraiment-)). Vérifié sur 72 veilles fictives de six semaines, 39 réponses jugées en moyenne, avec un LLM dont on connaît la qualité :
+
+| LLM simulé | Réponses mieux jugées grâce à lui, moins bien jugées | Verdicts sur 24 veilles |
+|---|---|---|
+| se trompe 1 fois sur 10 | 46, 36 | 24 « trop tôt » |
+| répond au hasard | 44, 49 | 24 « trop tôt » |
+| se trompe 9 fois sur 10 | 35, 108 | 2 « ça la gêne », 22 « trop tôt » |
+
+- **Le sens est bon, et aucun verdict sur le LLM n'est faux** ici, mais une veille seule conclut rarement. Un effet modéré demande plusieurs centaines de réponses : d'où l'addition des veilles dans la vue d'ensemble.
+- Le même calcul sous-estime sans doute ce qui évite des réveils : on ne juge que les moments où la personne a répondu.
+
+## Garde-fou avant chaque mise en prod
+
+`recherche/garde.py` rejoue douze périodes toujours identiques (quatre métiers, trois périodes chacun) et bloque le déploiement si une veille voit nettement moins de besoins ou réveille nettement plus pour rien. Vérifié : il refuse une version qui n'apprend pas, et la version d'avant cette recherche. Un petit recul passe à travers : c'est un filet, pas une mesure fine.
+
+```bash
+python recherche/garde.py
+```
+
+Environ vingt secondes sur quatre cœurs.
 
 ## Refaire les mesures
 

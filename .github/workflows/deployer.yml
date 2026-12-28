@@ -34,6 +34,8 @@ jobs:
             echo "::group::$t"; python debat/test_$t.py; echo "::endgroup::"
           done
           node poc_taches/test_front.js
+      - name: Qualité des réveils
+        run: python recherche/garde.py
 
   deployer:
     needs: tests

@@ -63,7 +63,7 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
 
 | Requête | Corps | Réponse |
 |---|---|---|
-| `GET /sante` | | `{ok, version, retours, parties, mode, usage, limites, calcul_ms…}` ; seulement `{ok}` sans clé quand il en faut une |
+| `GET /sante` | | `{ok, version, retours, parties, mode, usage, limites, calcul_ms…}` (`impact` : ce que chaque aide apporte, dès deux veilles mesurées ; pour une seule, `apprentissage.impact` dans `GET /veilles/{nom}`) ; seulement `{ok}` sans clé quand il en faut une |
 | `POST /parties` | `{joueurs, reglages?}` | `201 {partie}` |
 | `POST /parties/{partie}/evenements` | un événement | une décision |
 | `POST /parties/{partie}/retours` | `{id, voulait_parler}` | `{ok}` (réponse à un sondage) |

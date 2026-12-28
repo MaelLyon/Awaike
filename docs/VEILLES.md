@@ -147,6 +147,16 @@ Une variante qui a les mêmes indices partage le réseau en service. Sinon elle 
 
 **La taille du réseau.** Avec `couches: auto`, la veille compare quatre réseaux (8, 16, 32 neurones, et 8 puis 8) sur tes réponses, à 40 réponses puis chaque fois qu'elles doublent. Elle n'en change que si un autre fait nettement mieux. L'onglet Réseau dit ce qui a été retenu.
 
+### Est-ce que ça aide vraiment ?
+
+En bas de l'onglet Réveils, à partir de 20 réponses de ta part puis toutes les 20, la veille rejoue tes réponses dans l'ordre, avec et sans chaque aide : tes réponses, la question du jour, l'avis de ton LLM, la taille choisie, le socle commun. À chaque étape, le réseau n'apprend que des réponses déjà données et il est jugé sur les suivantes.
+
+- **Ce qui est compté** : les réveils inutiles et les besoins ratés, toujours les deux. Seules tes réponses jugent, jamais celles d'un LLM.
+- **« Trop tôt pour le dire »** est la réponse la plus fréquente : le verdict ne tombe que si le hasard a moins d'une chance sur cent d'expliquer l'écart. Dès que deux veilles sont mesurées, la vue d'ensemble additionne leurs réponses, ce qui aide à conclure.
+- **Ton LLM est comparé à toi** : la mesure dit combien de fois vous étiez d'accord.
+- **Limites** : on ne juge que des moments où tu as répondu. Un réveil qu'un autre réseau aurait déclenché ailleurs reste invisible. Les mots appris des messages ne sont pas mesurés ici.
+- **Rien n'est coupé tout seul** : la mesure informe, tu décides.
+
 ### Le socle commun
 
 En SaaS seulement, et seulement si tu coches « Apprendre avec les autres », en bas de la vue d'ensemble. C'est décoché au départ. Sans ton accord, tu ne donnes rien et tu ne reçois rien.

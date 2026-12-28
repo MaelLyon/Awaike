@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
 import numpy as np
-import assistant, branchements, lexique, sens, simulation, socle, texte, veille
+import assistant, branchements, impact, lexique, sens, simulation, socle, texte, veille
 from moteur import Refus
 
 ENTREES_MAX, VEILLES_MAX, HISTORIQUE, REVEILS = 12, 50, 300, 50
@@ -231,6 +231,7 @@ class Veille(veille.Tache):
         s.duel = None                                           # démonstration : ce que chaque réseau du mélange aurait fait seul
         s.question = s.candidat = s.fenetre = None              # le cas où le réseau a le plus hésité : à demander à la personne
         s.socle, s.palier, s.essai_taille, s.marque_socle = None, PALIER, None, None
+        s.posees, s.avis_llm, s.impact, s.a_mesurer = set(), {}, None, impact.A_PARTIR      # pour mesurer ce que chaque changement apporte (impact.py)
         s.quand, s.recu, s.choisis = [], collections.deque(maxlen=ARCHIVE), {}
         s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
         s.vus, s.creation = None, None                      # creation : la phrase de départ et ce qui avait été proposé (creation.py)
@@ -343,7 +344,7 @@ class Veille(veille.Tache):
         if s.dossier and s.modifiee:
             s.modifiee = False
             with open(s._f("donnees.json.tmp"), "w", encoding="utf8") as f:
-                json.dump({"flux": {n: [[epoque(t), v] for t, v in L] for n, L in s.flux.items()}, "memoires": s.memoires, "appels": s.appels, "question": s.question, "candidat": s.candidat, "fenetre": s.fenetre, "palier": s.palier, "socle": s.marque_socle, "essai_taille": s.essai_taille}, f, ensure_ascii=False)
+                json.dump({"flux": {n: [[epoque(t), v] for t, v in L] for n, L in s.flux.items()}, "memoires": s.memoires, "appels": s.appels, "question": s.question, "candidat": s.candidat, "fenetre": s.fenetre, "palier": s.palier, "socle": s.marque_socle, "essai_taille": s.essai_taille, "impact": s.impact, "a_mesurer": s.a_mesurer}, f, ensure_ascii=False)
             os.replace(s._f("donnees.json.tmp"), s._f("donnees.json"))
 
     def _relire_donnees(s):
@@ -356,7 +357,7 @@ class Veille(veille.Tache):
             s.memoires, s.appels = d["memoires"], d["appels"]
             s.question, s.candidat = ({**q} if (q := d.get(k)) and q["id"] in s.journal.lignes and q["id"] not in s.retours else None for k in ("question", "candidat"))
             s.fenetre, s.palier, s.essai_taille = d.get("fenetre"), d.get("palier", PALIER), d.get("essai_taille")
-            s.marque_socle = d.get("socle")
+            s.marque_socle, s.impact, s.a_mesurer = d.get("socle"), d.get("impact"), d.get("a_mesurer", impact.A_PARTIR)
 
     def _ecrire(s, genre, l, **plus):
         if s.dossier:
@@ -395,6 +396,10 @@ class Veille(veille.Tache):
                     s.reveils.append({**d["dossier"], "envoi": d.get("envoi")})
                 else:
                     s.retours[d["id"]] = (d["utile"], d["auteur"])
+                    if d.get("question"):
+                        s.posees.add(d["id"])
+                    if "llm" in d:
+                        s.avis_llm[d["id"]] = d["llm"]
         del s.reveils[:-REVEILS]
 
     # ----- données et décision -----
@@ -640,6 +645,14 @@ class Veille(veille.Tache):
             s.taille(mieux["couches"])
         return change
 
+    def impact_a_mesurer(s):
+        """Vingt réponses de plus depuis la dernière mesure ? -> une copie à rejouer hors du verrou"""
+        n = sum(a == "responsable" for _, a in s.retours.values())
+        if s.essai or s.ombre or not s.reseau or n < s.a_mesurer:
+            return None
+        s.a_mesurer, s.modifiee = n + impact.A_PARTIR, True
+        return impact.copier(s)
+
     def pareille(s, mere):
         """Mêmes entrées, même décision : elle partage alors le réseau de la veille en service, comme si on l'avait adoptée."""
         return forme(s.c) == forme(mere.c)
@@ -771,9 +784,12 @@ class Veille(veille.Tache):
         s.retour(id, utile, auteur)
         if auteur == "responsable" and s.question and s.question["id"] == id:
             s.question, s.modifiee = None, True
+            s.posees.add(id)
+        if auteur == "llm":
+            s.avis_llm[id] = utile
         s.journal.precieuses.add(id)
         s.textes.setdefault(id, s._messages(s.journal[id]["t"]))
-        s._ecrire("retour", s.journal[id], utile=s.retours[id][0], auteur=s.retours[id][1], textes=s.textes[id])
+        s._ecrire("retour", s.journal[id], utile=s.retours[id][0], auteur=s.retours[id][1], textes=s.textes[id], **({"question": True} if id in s.posees else {}), **({"llm": s.avis_llm[id]} if id in s.avis_llm else {}))
         for c in s.variantes.values():
             c.juger_comme(s, s.journal[id]["t"], utile, auteur)
         oui, non = s._comptes()
@@ -988,7 +1004,7 @@ class Veille(veille.Tache):
                 "liste": [{**r, "utile": s.retours[r["reveil"]][0] if s._repondu(r) else None, "avis_llm": s.retours[r["reveil"]][0] if r["reveil"] in s.retours and not s._repondu(r) else None} for r in reversed(s.reveils)], "a_relire": s.a_relire_un_peu() if s.reseau else [], "consignes": s.consignes[-20:], "pourquoi": s.pourquoi(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "raisons": s.raisons(s.journal.derniers(1)[0]) if s.journal.derniers(1) else [], "mots_appris": s.mots_appris(), "vierge": s.vierge(),
                 "nourries": {n: racine(s.c["entrees"], n) for n, x in s.c["entrees"].items() if x["type"] in RECUES}, "niveaux": s.mesures(),
                 "releves": {n: {k: r.get(k) for k in ("dernier", "erreur")} for n, r in s.releves.items()},
-                "duel": s.duel, "apprentissage": {"oui": oui, "non": non, "minimum": A_PARTIR_DE, "accord": accord, "version": s.version, "versions": s.toutes_versions(), "socle": s.socle is not None, "taille": s.essai_taille} if s.reseau else None}
+                "duel": s.duel, "apprentissage": {"oui": oui, "non": non, "minimum": A_PARTIR_DE, "accord": accord, "version": s.version, "versions": s.toutes_versions(), "socle": s.socle is not None, "taille": s.essai_taille, "impact": s.impact, "impact_des": s.a_mesurer} if s.reseau else None}
 
     def mesures(s):
         """Pour chaque mesure de sens : le message qui explique son niveau (à défaut le dernier lu), à corriger au besoin."""
@@ -1105,6 +1121,7 @@ class Veilles:
                     try:
                         s._battre_une(v)
                         s._essayer_tailles(v)
+                        s._mesurer_impact(v)
                         if garder:
                             v.garder_donnees()
                         if MAINTENANT() - s.purge.get(v, EPOQUE) > dt.timedelta(hours=6):
@@ -1125,11 +1142,31 @@ class Veilles:
                 L = [list(c) for c in TAILLES]
                 E = veille.comparer_tailles(essai, L + [essai.couches] * (essai.couches not in L), souffler=lambda: time.sleep(0.02))
                 with s.verrou:
-                    if s.veilles.get(v.nom) is v and v.c["entrees"].keys() == essai.c["entrees"].keys():
+                    if not s.ferme and s.veilles.get(v.nom) is v and v.c["entrees"].keys() == essai.c["entrees"].keys():
                         v.adopter_taille(essai, E)
                         s._bouge()
             except Exception as e:
                 print("taille de", v.nom, ":", repr(e), file=sys.stderr)
+            finally:
+                s.taille_en_cours = False
+        threading.Thread(target=travail, daemon=True).start()
+
+    def _mesurer_impact(s, v):
+        """Une dizaine d'apprentissages par changement, dans un fil à part, jamais en même temps qu'un essai de taille."""
+        e = None if s.taille_en_cours else v.impact_a_mesurer()
+        if not e:
+            return
+        s.taille_en_cours = True
+
+        def travail():
+            try:
+                r = impact.mesurer(e, souffler=lambda: time.sleep(0.05))
+                with s.verrou:
+                    if not s.ferme and s.veilles.get(v.nom) is v:
+                        v.impact, v.modifiee = {**r, "t": epoque(MAINTENANT())}, True
+                        s._bouge()
+            except Exception as x:
+                print("impact de", v.nom, ":", repr(x), file=sys.stderr)
             finally:
                 s.taille_en_cours = False
         threading.Thread(target=travail, daemon=True).start()

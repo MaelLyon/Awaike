@@ -11,7 +11,7 @@ RACINE = os.path.dirname(ICI)
 ACCUEIL = next(d for d in (os.path.join(RACINE, "awaike"), RACINE) if os.path.exists(os.path.join(d, "veilles.py")))      # dépôt, ou paquet installé
 sys.path[:0] = [ICI, ACCUEIL]
 import moteur, partie_simulee, sens, variantes, veilles
-import creation, socle
+import creation, impact, socle
 from moteur import Refus
 
 def _commit():
@@ -76,7 +76,7 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations, socle.So
         d = sorted(s.durees)
         oui = sum(r["Y"] for r in s.cerveau.retours)
         return {"ok": True, **COMMIT, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "oui": oui, "parties": len(s.parties), "veilles": len(s.veilles), "mode": s.mode, "nom": s.nom, "depuis": round(time.time() - s.debut), "maintenant": round(time.time(), 2),
-                "calcul_ms": {"moyen": round(sum(d) / len(d), 2), "p95": round(d[int(len(d) * 0.95)], 2)} if d else None, "usage": s.usage, "limites": s.limites, "conserve": bool(s.dossier), "claude": creation.pret(), "partage": {"accord": s.accord} if s.voisins else None}
+                "calcul_ms": {"moyen": round(sum(d) / len(d), 2), "p95": round(d[int(len(d) * 0.95)], 2)} if d else None, "usage": s.usage, "limites": s.limites, "conserve": bool(s.dossier), "claude": creation.pret(), "partage": {"accord": s.accord} if s.voisins else None, "impact": impact.reunir([v.impact for v in s.veilles.values() if not v.essai])}
 
     # ----- parties -----
     def creer(s, d, essai=False):
