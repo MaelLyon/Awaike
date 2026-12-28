@@ -5,6 +5,9 @@ services:
     restart: unless-stopped
     volumes: ["donnees:/donnees"]
     environment:
+      AWAIKE_MODELE: ${AWAIKE_MODELE:-}                # facultatif : Claude crée les veilles, appels facturés à la clé ci-dessous
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AWAIKE_CREATIONS_PAR_JOUR: ${AWAIKE_CREATIONS_PAR_JOUR:-20}      # par client
       AWAIKE_ADRESSE: https://${DOMAINE}               # liens « utile / inutile » et adresses de réception
     # aucun port publié : seul Caddy y accède
   caddy:

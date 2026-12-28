@@ -45,6 +45,16 @@ Chacun accepte `importance` (0 à 1) et `effet` : `hausse` ou `baisse` pour ce q
 
 Pour ne pas partir de zéro : écrire son besoin en une phrase dans le tableau de bord, ou `POST /proposer`. Des règles simples, sans LLM, proposent une configuration à relire.
 
+### Avec Claude
+
+Si le service a une clé Claude (variables `AWAIKE_MODELE` et `ANTHROPIC_API_KEY`, `pip install "awaike[claude]"`), le bouton devient « Préparer avec Claude » : un ou deux appels payants par veille, 20 par jour et par client au plus (`AWAIKE_CREATIONS_PAR_JOUR`). La lecture gratuite reste proposée, et prend le relais si Claude échoue.
+
+1. Claude choisit les indices, leur importance et la sensibilité. Il n'écrit jamais les poids du réseau.
+2. Il imagine 4 à 8 situations. Awaike les fait passer au vrai réseau ; s'il se trompe, Claude corrige une fois. Tu vois le résultat avant de créer.
+3. **Il s'améliore avec tes veilles.** Chaque veille garde sa phrase, ce qui avait été proposé, tes corrections et ses résultats (utiles, inutiles, ratés). À la création suivante, Claude reçoit les trois réussites et les trois échecs les plus proches. Les veilles supprimées ou remplacées comptent aussi, dans `recettes.jsonl`.
+
+Claude reçoit la phrase, les réglages (mots choisis compris) et les résultats de ce seul client. Ni messages, ni données, ni adresses de sources, ni mots de passe ; une adresse écrite dans la phrase, elle, est envoyée avec la phrase.
+
 Une `metrique` peut surveiller autre chose que sa valeur, avec `mesure` :
 
 - `variation` : l'écart avec la valeur d'il y a `sur_minutes` (60 par défaut), entre `normal` et `alerte`.
@@ -103,7 +113,7 @@ Un réveil contient le besoin, les indices et les trois dernières données de c
 
 `pourquoi` explique le réveil : pour chaque indice qui compte, le score qu'on aurait eu sans lui.
 
-Awaike n'appelle aucun LLM, sauf si tu ajoutes la sortie `claude`, payante.
+Une veille en service n'appelle aucun LLM, sauf si tu ajoutes la sortie `claude`, payante.
 
 ## Apprendre
 

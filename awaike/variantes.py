@@ -5,7 +5,7 @@ import bisect, copy, datetime as dt, json, os, shutil, sys, threading, time
 
 import branchements
 from moteur import Refus
-from veilles import EPOQUE, MAINTENANT, MESSAGES, RECUES, Veille, cibles, cles, epoque, forme, lire_passe, preparer, racine, verifier
+from veilles import EPOQUE, MAINTENANT, MESSAGES, RECUES, Veille, cibles, cles, epoque, forme, instant, lire_passe, preparer, racine, verifier
 
 VARIANTES_MAX = 5
 PROCHE = dt.timedelta(minutes=60)       # un réveil et une réponse à moins d'une heure parlent du même événement
@@ -341,11 +341,15 @@ class Variantes:
             c, ancienne = v.variantes[id], sans_branchements(v.c)
             neuve = verifier(rebrancher(c.c, v.c), v.saas)
             pareille = c.pareille(v)
+            s.retenir(v, "remplacée par une variante")
+            suite = {**(v.creation or {"phrase": v.c["besoin"]}), "depuis": instant(MAINTENANT())}      # ses résultats se comptent à partir de maintenant
             if pareille:
                 v.remplacer(neuve)
+                v.garder_creation(suite)
                 s._oter(v, id)
             else:
                 s._changer_de_forme(v, id, c, neuve)
+                s.veilles[nom].garder_creation(suite)
             s._bouge()
         try:
             s.poser_variante(nom, {"nom": AVANT, "note": f"En service jusqu'au {time.strftime('%d/%m/%Y')}, avant « {c.infos['nom']} ».", "config": ancienne}, "Awaike")

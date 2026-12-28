@@ -29,7 +29,8 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
 | `POST /veilles/{nom}/rejouer` | mêmes champs | `{evaluations, reveils_avant, reveils_apres, vrais, vrais_gardes, inutiles, inutiles_evites}` ; ne modifie rien |
 | `POST /veilles/{nom}/oubli` | `{quand?}` en secondes (epoch), maintenant par défaut | `{evaluation, appris}` : elle aurait dû réveiller à ce moment |
 | `POST /veilles/{nom}/passe` | `{texte, garder?}`, un CSV `date;entrée;…` de 1 Mo au plus | `{lignes, ignorees, depuis, jusque, reveils, par_semaine, exemples, garde}` ; chaque ligne compte comme un envoi de données |
-| `POST /proposer` | `{phrase}` | `{config, compris, reconnu}` ; ne crée rien, n'appelle aucun LLM |
+| `POST /proposer` | `{phrase, llm?}` | `{config, compris, reconnu, auteur}` ; ne crée rien. Sans `llm`, aucun appel. Avec `llm: true`, un ou deux appels **payants** à Claude ajoutent `situations`, `explication` et `exemples` ; s'ils échouent, `repli` dit pourquoi et les règles répondent |
+| `POST /veilles`, champ `creation` | `{phrase, auteur, proposee}` | facultatif : garde ce qui avait été proposé, pour que Claude voie ensuite tes corrections |
 | `POST /essayer-source` | `{type, source, veille?}` | `{valeurs}` |
 | `POST /essayer-sortie` | `{sortie, veille?}` | `{ok}` ; refusé pour `claude`, payant |
 | `POST /entrees/{adresse signée}?entree=&chemin=` | données d'un autre outil | `{ok, reveil}` ; sans clé, l'adresse suffit |
