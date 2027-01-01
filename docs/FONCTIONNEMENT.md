@@ -2,9 +2,9 @@
 
 ```mermaid
 flowchart LR
-  A[Événement du jeu] --> B[9 signaux par joueur]
+  A[Événement du jeu] --> B[Signaux de chaque joueur]
   P[Personnalité] --> C
-  B --> C[Petit réseau : envie de parler]
+  B --> C[Formule, corrigée par un réseau s'il fait mieux]
   C --> D[Arbitre : un seul joueur]
   D --> E[L'application appelle son LLM]
   E -->|parle ou passe| A
@@ -25,16 +25,31 @@ flowchart LR
 | `attente` : je n'ai pas parlé depuis longtemps | 0,35 |
 | `fin_proche` : le débat se termine bientôt | 0,30 |
 | `vient_de_parler` : **freine** | 0,90 |
+| `domine` : je prends plus de place que les autres, sur les 8 derniers messages ; **freine** | 0,50 |
 
-### Ajouter des signaux
+Un besoin fort lève le frein `vient_de_parler` : un joueur accusé ou interpellé juste après avoir parlé peut répondre.
 
-Compléter `SIGNAUX` et `Partie.signaux()` dans `debat/moteur.py`. Le réseau et le tableau de bord s'adaptent à leur nombre (vérifié de 9 à 80). Contrôle rapide : dans le tableau de bord, « Tout remettre à zéro » doit donner une envie proche de 0 %.
+Une application peut déclarer ses propres signaux, avec ou à la place de ceux-ci : voir [API.md](API.md#tes-propres-signaux). Rien n'est à changer dans le code.
 
-Changer la liste rend les anciens retours et les anciennes versions du réseau inutilisables : déplacer `debat/donnees/` avant de relancer.
+## La formule
+
+Elle décide seule au départ. Un seul besoin fort suffit, et les freins multiplient :
+
+```
+besoin = 1 − produit(1 − signal × importance)     pour les signaux à la hausse
+envie  = besoin × produit(1 − signal × importance × 1,1)     pour les signaux à la baisse
+```
+
+Un joueur est candidat quand `envie` dépasse 0,8 − 0,6 × `sensibilite`, ce que le tableau de bord montre comme 50 %. La personnalité (sensibilité, importances) est une **entrée** : la changer ne demande aucun entraînement.
 
 ## Le réseau
 
-Une couche de 16 neurones, commune à tous les joueurs. La personnalité est une **entrée**, pas un poids : la changer ne demande aucun entraînement. Les poids viennent d'un pré-entraînement sur des situations tirées au hasard, puis des retours. Un joueur est candidat au-dessus de 50 %.
+Il ne remplace pas la formule, il la corrige : 8 neurones, qui voient pour chaque candidat ses signaux **et leur écart avec ceux des autres**. Il apprend de deux choses :
+
+- « parle » ou « passe », noté à chaque réveil ;
+- « c'était plutôt à Emma », voir [API.md](API.md#apprendre-de-vrais-choix).
+
+À chaque entraînement, il est comparé à la formule sur des parties qu'il n'a pas vues. Il n'est mis en service que s'il gagne dans au moins 95 % des tirages au sort de ces parties ; sinon, la formule reste. `choix.py` contient la formule, le réseau et la comparaison.
 
 ## L'arbitre
 
@@ -48,10 +63,14 @@ Une couche de 16 neurones, commune à tous les joueurs. La personnalité est une
 
 | | Avant | Après |
 |---|---|---|
-| Réveils inutiles, en part des appels | 25 % | 4 % |
-| Messages par débat (limite : 30) | 26 | 30 |
+| Réveils inutiles, en part des appels | 26 % | 8 % |
+| Messages par débat (limite : 30) | 26 | 29 |
 
 Ces faux joueurs suivent une règle simple : c'est une vérification du mécanisme, **pas une prévision** pour de vrais LLM.
+
+### Sur de vrais débats : pas encore prouvé
+
+Un jeu entre IA a fourni 101 choix jugés par un LLM, sur 18 vraies parties. Leurs signaux n'ayant pas été conservés avec eux, ils ont été reconstitués, trop approximativement : ils ne reproduisent que 46 % des choix connus des réglages d'alors. Sur ces signaux approchés, parties jamais vues : formule 29 %, réseau 31 %, écart non significatif. **Rien ne prouve donc que le réseau bat la formule sur du réel**, et la formule reste le réglage de départ. À refaire avec les signaux d'origine.
 
 ## Limites connues
 

@@ -109,8 +109,8 @@ s = demande(port, "GET", "/sante", cle=a)[1]
 assert s["nom"] == "Studio A" and list(s["usage"].values())[0]["evenements"] == 5 and s["mode"] == "saas"
 # les réseaux sont séparés
 x, y = C.trouver(a), C.trouver(b)
-x.cerveau.reseau.p["V"] = x.cerveau.reseau.p["V"] * 0
-assert (y.cerveau.reseau.p["V"] != 0).any()
+x.cerveau.reseau.p["V"] += 1
+assert not y.cerveau.reseau.p["V"].any()
 # débit, puis révocation prise en compte sans redémarrer, par un autre processus, flux ouvert compris
 C.seaux[b.split("_")[1]] = (1, time.monotonic())
 assert 429 in [demande(port, "GET", "/sante", cle=b)[0] for _ in range(20)]

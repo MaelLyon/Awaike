@@ -1,4 +1,5 @@
 // Tableau de bord d'Awaike. moteur.js fournit score(), trajet(), liaisons() et tailles() pour le réseau.
+// Un service qui annonce « formule » note avec la formule, corrigée ou non par un réseau ; un autre fournit un réseau « p », comme avant.
 // Le service pousse chaque changement (GET /flux) ; les signaux viennent de GET /reseau : ni leur nombre ni leurs noms ne sont supposés ici.
 const $ = i => document.getElementById(i), $$ = s => document.querySelectorAll(s), esc = x => String(x).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), pc = x => `${Math.round(x * 100)}\u00a0%`;
 const pl = (n, m, p = m + 's') => `${n.toLocaleString('fr-FR')} ${n > 1 ? p : m}`, virgule = x => x.toFixed(2).replace('.', ','), moyenne = L => L.reduce((a, b) => a + b, 0) / L.length;
@@ -34,7 +35,8 @@ async function ecouter() {                         // une seule connexion ouvert
   }
 }
 async function recevoir({ service, parties, suivi }) {
-  const change = !E.reseau || service.version !== E.reseau.version || (E.onglet === 'appris' && service.retours !== E.reseau.oui + E.reseau.non);
+  const r = E.reseau, modele = suivi?.modele, version = modele ? suivi.version : service.version, appris = modele ? suivi.apprentissage : service.retours;
+  const change = !r || version !== r.version || (modele ?? r.modele) !== r.modele || (E.onglet === 'appris' && appris !== r.oui + r.non + (modele ? r.choix : 0)); E.modele = modele ?? E.modele;
   E.service = service; E.parties = parties; E.ecart = service.maintenant - Date.now() / 1000;
   if ((suivi?.partie ?? null) !== E.id) changer(suivi?.partie ?? null);
   if (suivi) {
@@ -46,7 +48,7 @@ async function recevoir({ service, parties, suivi }) {
   $('porte').hidden = true; document.querySelector('main').hidden = $('onglets').hidden = $('choixPartie').hidden = false; dessiner();
 }
 let demande = null;
-const chargerReseau = () => demande ??= appel('reseau').then(r => { if (E.essai && E.essai.X.length !== Object.keys(r.signaux).length) E.essai = null; E.reseau = r; }).finally(() => { demande = null; });
+const chargerReseau = () => demande ??= appel('reseau' + (E.modele ? `?modele=${E.modele}` : '')).then(r => { if (E.essai && E.essai.X.length !== Object.keys(r.signaux).length) E.essai = null; E.reseau = r; }).finally(() => { demande = null; });
 const changer = id => Object.assign(E, { id, H: [], etat: null, sel: null, joueur: null, evt: {} });
 
 // ----- calculs -----
@@ -67,7 +69,16 @@ function bilan() {                                // tout ce qui se déduit des 
   return { J, M, consultes, attente: E.etat.attendu ? attente : null, delais: Object.values(J).flatMap(j => j.delais) };
 }
 const calme = () => { const n = Object.keys(E.reseau.signaux).length; return { X: Array(n).fill(0), A: E.reseau.importances ?? Array(n).fill(.5), S: .5 }; };
-const envie = c => score(E.reseau.p, c.X, c.X.map(() => 1), c.A, c.S), appelsDe = c => c.paroles + c.passes + c.sondages;
+// même calcul que moteur.Cerveau.notes : la formule, puis la correction apprise, qui compare le joueur aux autres candidats
+const plusFort = L => Math.max(...L), leves = X => { const Y = [...X]; for (const [f, L] of E.reseau.leve) if (L.length) Y[f] *= 1 - plusFort(L.map(i => X[i])); return Y; };
+const formule = c => { const s = E.reseau.signe; return 12 * ((1 - c.X.reduce((r, x, i) => s[i] > 0 ? r * (1 - x * c.A[i]) : r, 1)) * c.X.reduce((r, x, i) => s[i] < 0 ? r * (1 - x * Math.min(1, 1.1 * c.A[i])) : r, 1) - (.8 - .6 * c.S)); };
+function note(c, autres) {
+  const L = [c, ...autres].map(x => ({ ...x, X: leves(x.X) })), N = L.map(formule), k = E.reseau.correction, [moi, ...eux] = L; if (!k) return N[0];
+  const z = [...moi.X, ...moi.X.map((x, i) => eux.length ? x - moyenne(eux.map(a => a.X[i])) : 0), eux.length ? Math.max(-1, Math.min(1, (N[0] - plusFort(N.slice(1))) / 6)) : 0];
+  return N[0] + k.v[0] + z.reduce((a, x, i) => a + x * k.W[i], 0) + k.V.reduce((a, v, j) => a + v * Math.tanh(k.u[j] + z.reduce((b, x, i) => b + x * k.U[i][j], 0)), 0);
+}
+const autour = () => E.reseau.correction && mesure() ? Object.entries(figee().lignes).filter(([j]) => j !== E.joueur).map(([, q]) => q) : [];
+const envie = (c, autres = []) => E.reseau.formule ? 1 / (1 + Math.exp(-note(c, autres))) : score(E.reseau.p, c.X, c.X.map(() => 1), c.A, c.S), appelsDe = c => c.paroles + c.passes + c.sondages;
 function alertes(b) {
   const L = [], d = E.etat, c = d?.compte, repos = envie(calme());
   if (repos > .4) L.push(['Réseau anormal', `même quand rien ne se passe, l'envie de parler est de ${pc(repos)}. Elle devrait être proche de 0 %. Reviens au réseau de départ ou relance un entraînement.`]);
@@ -173,11 +184,11 @@ function joueurs(b) {
 
 // ----- le réseau, avec ou sans partie -----
 function reseau() {
-  const q = mesure(), c = E.essai ?? q ?? calme(), p = E.reseau.p, C = tailles(p), P = envie(c); $('vue').querySelector('[value=appris]').disabled = !E.reseau.p0; if ($('vue').value === 'appris' && !E.reseau.p0) $('vue').value = 'poids'; const vue = $('vue').value;
-  $('legende').textContent = `${pl(c.X.length, 'signal', 'signaux')}, ${C.length ? C.map(n => pl(n, 'neurone')).join(' puis ') : 'aucune couche cachée'}, ${nbPoids(p).toLocaleString('fr-FR')} poids. ` + { poids: 'Plus un trait est épais, plus la liaison est forte. Cette vue ne dépend pas de la partie.', signal: 'Les traits montrent ce qui s’écarte d’une situation calme.', appris: 'Plus un trait est épais, plus l’entraînement a modifié la liaison.' }[vue];
+  const F = E.reseau.formule, a = F ? E.reseau.correction : E.reseau.p0, q = mesure(), c = E.essai ?? q ?? calme(), P = envie(c, autour()); $('vue').querySelector('[value=appris]').disabled = !a; if ($('vue').value === 'appris' && !a) $('vue').value = 'poids'; const vue = $('vue').value, p = E.reseau.p, C = F ? [] : tailles(p);
+  $('legende').textContent = F ? `${pl(c.X.length, 'signal', 'signaux')}. ` + (a ? `La formule est corrigée par un réseau de ${pl(a.V.length, 'neurone')}, qui compare les candidats entre eux. ` : 'La formule décide seule : aucun réseau n’a encore prouvé qu’il fait mieux. ') + { poids: 'Plus un trait est épais, plus le signal compte.', signal: 'Les traits montrent ce qui pèse en ce moment.', appris: 'Plus un trait est épais, plus l’entraînement a changé l’effet du signal.' }[vue] : `${pl(c.X.length, 'signal', 'signaux')}, ${C.length ? C.map(n => pl(n, 'neurone')).join(' puis ') : 'aucune couche cachée'}, ${nbPoids(p).toLocaleString('fr-FR')} poids. ` + { poids: 'Plus un trait est épais, plus la liaison est forte. Cette vue ne dépend pas de la partie.', signal: 'Les traits montrent ce qui s’écarte d’une situation calme.', appris: 'Plus un trait est épais, plus l’entraînement a modifié la liaison.' }[vue];
   $('cle').hidden = vue !== 'signal'; $('suivre').hidden = !(E.essai && q); $('suivre').textContent = `Revenir à ${E.joueur}`;
   $('essai').innerHTML = `<b>${pc(P)} d’envie de parler</b>, ${P > .5 ? 'il prendrait la parole' : 'il resterait silencieux'}. <span class="doux">${E.essai ? 'Essai aux curseurs.' : q ? `Valeurs de ${esc(E.joueur)}.` : 'Situation calme.'}</span>`;
-  curseurs(c); schema(c, vue); effets();
+  curseurs(c); (F ? schemaFormule : schema)(c, vue); effets();
 }
 function curseurs(c) {
   const cles = Object.keys(E.reseau.signaux), u = $('curseurs');
@@ -189,7 +200,20 @@ function effets() {                                // un signal qui pousse : seu
   $('effett').textContent = `Envie de parler avec un seul signal au maximum, pour un joueur moyen. En situation calme : ${pc(envie(calme()))}. Pour ceux qui retiennent (en brun) : ce qui reste de « ${phrase(cles[fort])} » (${pc(seul[fort])}).`;
   poser($('effets'), cles.map((k, i) => [k, i, E.reseau.signe[i] < 0 ? avec([fort, i]) : seul[i]]).sort((a, b) => E.reseau.signe[b[1]] - E.reseau.signe[a[1]] || b[2] - a[2]).map(([k, i, v]) => `<div class="cur"><span>${esc(phrase(k))}</span><span class="jauge mi"><i class="${E.reseau.signe[i] < 0 ? 'f' : v > .5 ? 'oui' : ''}" style="width:${(v * 100).toFixed(1)}%"></i></span><b>${pc(v)}</b></div>`).join(''));
 }
-const COURT = { interpelle: 'Interpellé', accuse: 'Accusé', votes: 'Votes', sujet: 'Sujet suivi', information: 'À révéler', silence: 'Silence', attente: 'Attente', fin_proche: 'Fin proche', vient_de_parler: 'Vient de parler' };
+const COURT = { interpelle: 'Interpellé', accuse: 'Accusé', votes: 'Votes', sujet: 'Sujet suivi', information: 'À révéler', silence: 'Silence', attente: 'Attente', fin_proche: 'Fin proche', vient_de_parler: 'Vient de parler', domine: 'Prend la place' };
+function schemaFormule(c, vue) {                    // un trait par signal, jusqu'à l'envie de parler
+  const s = $('n'), W = s.clientWidth || 600, cles = Object.keys(E.reseau.signaux), n = cles.length, signe = E.reseau.signe, k = E.reseau.correction, X = leves(c.X), P = envie(c, autour());
+  const pente = i => k.W[i] + k.V.reduce((a, v, j) => a + v * (1 - Math.tanh(k.u[j]) ** 2) * k.U[i][j], 0);
+  const V = cles.map((_, i) => vue === 'appris' ? pente(i) + pente(n + i) : signe[i] * c.A[i] * (vue === 'signal' ? X[i] : 1)), m = Math.max(.05, ...V.map(Math.abs));
+  const court = t => COURT[t] ?? (t[0].toUpperCase() + t.slice(1)).replaceAll('_', ' '), place = Math.min(230, W * .4), xe = Math.min(place, Math.max(...cles.map(t => court(t).length)) * 8.2 + 26), lettres = Math.floor((xe - 24) / 7.6), H = Math.max(260, n * 22), xs = W - 34, y = i => 16 + i * (H - 32) / Math.max(1, n - 1); let g = '';
+  cles.forEach((t, i) => {
+    const f = Math.abs(V[i]) / m, q = (xs - xe) * .45, co = V[i] > 0 ? 'var(--rose)' : 'var(--brun)', x = court(t);
+    if (f >= .03) g += `<path d="M${xe} ${y(i)}C${xe + q} ${y(i)} ${xs - q} ${H / 2} ${xs} ${H / 2}" fill="none" stroke="${co}" stroke-width="${(1 + f * 6).toFixed(1)}" opacity="${(.25 + .6 * f).toFixed(2)}"/>`;
+    const e = signe[i] < 0 ? 'var(--brun)' : 'var(--ink)'; g += `<g><title>${esc(phrase(t))} : ${virgule(c.X[i])}</title><text x="${xe - 14}" y="${y(i) + 5}" text-anchor="end">${esc(x.length > lettres ? x.slice(0, lettres - 1) + '…' : x)}</text><circle cx="${xe}" cy="${y(i)}" r="8" fill="var(--bg)" stroke="${e}" stroke-width="2"/><circle cx="${xe}" cy="${y(i)}" r="${8 * Math.sqrt(c.X[i])}" fill="${e}"/></g>`;
+  });
+  const oui = P > .5; g += `<circle cx="${xs}" cy="${H / 2}" r="30" fill="${oui ? 'var(--rose)' : 'var(--bg)'}" stroke="${oui ? 'var(--rose)' : 'var(--ink)'}" stroke-width="2"/><text x="${xs}" y="${H / 2 + 5}" text-anchor="middle" style="fill:${oui ? 'var(--surrose)' : 'var(--ink)'}">${pc(P)}</text>`;
+  $('cle').hidden = false; s.setAttribute('height', H); s.setAttribute('viewBox', `0 0 ${W} ${H}`); s.innerHTML = g;
+}
 function schema({ X, A, S }, vue) {
   const p = E.reseau.p, M1 = X.map(() => 1), J = trajet(null, p, X, M1, A, S), signal = vue === 'signal', T = signal ? J.T : liaisons(p, A, vue === 'appris' ? E.reseau.p0 : null).T, C = tailles(p), s = $('n'), W = s.clientWidth || 600, cles = Object.keys(E.reseau.signaux), V = [...X, S];
   const court = k => COURT[k] ?? (k[0].toUpperCase() + k.slice(1)).replaceAll('_', ' '), place = Math.min(230, W * .4), noms = [...cles.map(court), 'Sensibilité'], xe = Math.min(place, Math.max(...noms.map(n => n.length)) * 8.2 + 26), lettres = Math.floor((xe - 24) / 7.6);
@@ -207,18 +231,18 @@ function schema({ X, A, S }, vue) {
 
 // ----- apprentissage et service -----
 function apprentissage() {
-  const r = E.reseau, n = r.oui + r.non, pret = n >= r.minimum && Math.min(r.oui, r.non) >= 4, S = r.suite ?? [], k = 20;
-  $('appris').textContent = `${pl(n, 'retour')} : ${r.oui} fois le joueur voulait parler, ${r.non} fois il a passé.` + (pret ? '' : ` Il faut au moins ${r.minimum} retours, dont 4 de chaque sorte, pour entraîner.`);
-  $('entrainer').disabled = !pret || enCours; poser($('version'), [...new Set([...r.versions, r.version])].map(v => `<option value="${v}">${v ? `Version ${v}` : 'Réseau de départ'}</option>`).join('')); $('version').value = r.version; $('version').disabled = enCours;
+  const r = E.reseau, n = r.oui + r.non, pret = (n >= r.minimum && Math.min(r.oui, r.non) >= 4) || r.choix >= r.minimum_choix, zero = r.formule ? 'La formule seule' : 'Réseau de départ', S = r.suite ?? [], k = 20;
+  $('appris').textContent = `${pl(n, 'retour')} : ${r.oui} fois le joueur voulait parler, ${r.non} fois il a passé.` + (r.formule ? ` ${pl(r.choix, 'choix', 'choix')} du type « c’était plutôt à elle ou lui ». Le réseau entraîné ne remplace la formule que s’il la bat sur des débats qu’il n’a pas vus.` : '') + (pret ? '' : ` Il faut au moins ${r.minimum} retours, dont 4 de chaque sorte${r.formule ? `, ou ${r.minimum_choix} choix` : ''}, pour entraîner.`);
+  $('entrainer').disabled = !pret || enCours; poser($('version'), [...new Set([...r.versions, r.version])].map(v => `<option value="${v}">${v ? `Version ${v}` : zero}</option>`).join('')); $('version').value = r.version; $('version').disabled = enCours;
   const L = S.slice(k - 1).map((_, i) => 1 - moyenne(S.slice(i, i + k))), s = $('tendance'), W = s.clientWidth || 500, H = 190, x = i => 54 + i * (W - 110) / Math.max(1, L.length - 1), y = v => 12 + (1 - v) * (H - 40);
   $('tendancet').textContent = L.length > 1 ? `Part de « je passe » sur ${k} retours glissants, pour les ${S.length} derniers retours. Plus bas, c'est mieux.` : `La courbe apparaîtra après ${k + 1} retours.`; s.style.display = L.length > 1 ? '' : 'none'; s.setAttribute('height', H); s.setAttribute('viewBox', `0 0 ${W} ${H}`);
   poser(s, [0, .5, 1].map(v => `<line x1="54" x2="${W - 56}" y1="${y(v)}" y2="${y(v)}" stroke="var(--trait)"/><text x="46" y="${y(v) + 5}" text-anchor="end" style="font-weight:400;fill:var(--doux)">${pc(v)}</text>`).join('') + (L.length > 1 ? `<path d="M${L.map((v, i) => `${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('L')}" fill="none" stroke="var(--rose)" stroke-width="2.5" stroke-linejoin="round"/><circle cx="${x(L.length - 1)}" cy="${y(L.at(-1))}" r="5" fill="var(--rose)"/><text x="${x(L.length - 1) + 10}" y="${y(L.at(-1)) + 5}">${pc(L.at(-1))}</text>` : ''));
   const K = Object.entries(r.controles ?? {}).reverse();
-  poser($('versions'), K.length ? `<thead><tr><th>Version</th><th class="nb">Retours</th><th class="nb">Départ</th><th class="nb">Entraîné</th><th class="nb">Cas cachés</th></tr></thead><tbody>${K.map(([v, c]) => `<tr><td>${v}${+v === r.version ? ' (en service)' : ''}</td><td class="nb">${c.retours}</td><td class="nb">${pc(c.depart)}</td><td class="nb"><b>${pc(c.entraine)}</b></td><td class="nb">${c.exemples}</td></tr>`).join('')}</tbody>` : '<tbody><tr><td class="doux">Aucun entraînement pour l’instant.</td></tr></tbody>');
+  poser($('versions'), K.length ? `<thead><tr><th>Version</th><th class="nb">Retours</th><th class="nb">${r.formule ? 'Formule' : 'Départ'}</th><th class="nb">Entraîné</th><th class="nb">Cas cachés</th></tr></thead><tbody>${K.map(([v, c]) => `<tr><td>${v}${+v === r.version ? ' (en service)' : ''}</td><td class="nb">${c.retours}${c.choix ? ` et ${c.choix} choix` : ''}</td><td class="nb">${pc(c.depart)}</td><td class="nb"><b>${pc(c.entraine)}</b></td><td class="nb">${c.exemples}</td></tr>`).join('')}</tbody>` : '<tbody><tr><td class="doux">Aucun entraînement pour l’instant.</td></tr></tbody>');
 }
 function service() {
   const s = E.service, u = Object.values(s.usage).at(-1), L = s.limites;
-  poser($('etatService'), [[{ local: 'Une application', saas: 'SaaS', code: 'Dans le code' }[s.mode] ?? s.mode, s.nom ? `mode, client « ${s.nom} »` : 'mode'], [duree(s.depuis), 'depuis le démarrage'], [s.calcul_ms ? `${virgule(s.calcul_ms.moyen)} ms` : '–', s.calcul_ms ? `par décision, 95 % sous ${virgule(s.calcul_ms.p95)} ms` : 'par décision'], [s.version ? `Version ${s.version}` : 'Réseau de départ', 'en service'], [s.conserve ? 'Oui' : 'Non', "l'apprentissage est conservé sur disque"],
+  poser($('etatService'), [[{ local: 'Une application', saas: 'SaaS', code: 'Dans le code' }[s.mode] ?? s.mode, s.nom ? `mode, client « ${s.nom} »` : 'mode'], [duree(s.depuis), 'depuis le démarrage'], [s.calcul_ms ? `${virgule(s.calcul_ms.moyen)} ms` : '–', s.calcul_ms ? `par décision, 95 % sous ${virgule(s.calcul_ms.p95)} ms` : 'par décision'], [s.version ? `Version ${s.version}` : E.reseau.formule ? 'Formule seule' : 'Réseau de départ', 'en service'], [s.conserve ? 'Oui' : 'Non', "l'apprentissage est conservé sur disque"],
     [`${(u?.evenements ?? 0).toLocaleString('fr-FR')}${L.evenements_mois ? ' sur ' + L.evenements_mois.toLocaleString('fr-FR') : ''}`, 'événements ce mois-ci'], [(u?.paroles ?? 0).toLocaleString('fr-FR'), 'prises de parole ce mois-ci'], [`${s.parties} sur ${L.parties}`, 'parties ouvertes']].map(([v, t]) => `<div><b>${esc(v)}</b>${esc(t)}</div>`).join(''));
   poser($('parties'), E.parties.length ? `<thead><tr><th>Partie</th><th>Début</th><th class="nb">Joueurs</th><th class="nb">Événements</th><th class="nb">Paroles</th><th class="nb">Passes</th><th></th></tr></thead><tbody>${E.parties.map(p => `<tr><td>${p.essai ? 'Démonstration' : esc(p.partie.slice(0, 6))}${p.finie ? '' : ' <b>en cours</b>'}</td><td>${new Date(p.cree * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</td><td class="nb">${p.joueurs}</td><td class="nb">${p.evenements}</td><td class="nb">${p.paroles}</td><td class="nb">${p.passes}</td><td><button data-p="${esc(p.partie)}">Voir</button></td></tr>`).join('')}</tbody>` : '<tbody><tr><td class="doux">Aucune partie depuis le démarrage.</td></tr></tbody>');
   $('brancher').textContent = s.mode === 'code' ? 'Ce tableau de bord est ouvert par ton programme : ses parties apparaissent ici sans rien configurer.' : 'Copie le client debat/clients/veille.mjs (ou veille_client.py) dans ton application, puis :';
@@ -249,8 +273,8 @@ $('curseurs').oninput = e => {
 };
 $('vue').onchange = dessiner; $('calme').onclick = () => { E.essai = calme(); dessiner(); }; $('suivre').onclick = () => { E.essai = null; $('vue').value = 'signal'; dessiner(); };
 const agir = async (f, ok) => { enCours = true; $('msg').textContent = 'En cours…'; dessiner(); try { $('msg').textContent = ok(await f()); } catch (x) { $('msg').textContent = x.message; } await chargerReseau().catch(() => 0); enCours = false; dessiner(); };
-$('entrainer').onclick = () => agir(() => appel('apprendre', {}), r => r.appris ? `Version ${r.version} entraînée sur ${pl(r.retours, 'retour')}.${r.controle ? ` Sur ${pl(r.controle.exemples, 'cas caché', 'cas cachés')} : ${pc(r.controle.depart)} de bonnes décisions au départ, ${pc(r.controle.entraine)} après.` : ''}` : `Pas d’entraînement : ${r.raison}.`);
-$('version').onchange = e => agir(() => appel('version', { version: +e.target.value }), r => r.version ? `Version ${r.version} en service.` : 'Réseau de départ en service.');
+$('entrainer').onclick = () => agir(() => appel('apprendre', { modele: E.modele }), r => r.appris ? `Version ${r.version} entraînée sur ${pl(r.retours, 'retour')}.${r.controle ? ` Sur ${pl(r.controle.exemples, 'cas caché', 'cas cachés')} : ${pc(r.controle.depart)} de bonnes décisions au départ, ${pc(r.controle.entraine)} après.` : ''}` : `Pas d’entraînement : ${r.raison}.`);
+$('version').onchange = e => agir(() => appel('version', { version: +e.target.value, modele: E.modele }), r => r.version ? `Version ${r.version} en service.` : E.reseau.formule ? 'La formule seule est en service.' : 'Réseau de départ en service.');
 $('telecharger').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...E.etat, historique: E.H }, null, 1)], { type: 'application/json' })); a.download = `awaike-${E.id}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 $('porte').onsubmit = e => { e.preventDefault(); sessionStorage.setItem('jeton', $('jeton').value.trim()); $('jeton').value = ''; ecouter(); };
 $('grille').addEventListener('pointermove', e => {

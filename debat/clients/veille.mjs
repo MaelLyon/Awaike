@@ -10,11 +10,14 @@ export class Veille {
     if (!r.ok) throw Object.assign(new Error(d.erreur), { code: r.status });
     return d;
   }
-  async creerPartie(joueurs, reglages) { return (await this.appel('POST', '/parties', { joueurs, reglages })).partie; }
+  // modele, facultatif : { modele: 'mon-jeu', signaux: {...}, signaux_habituels: false } (docs/API.md, « Tes propres signaux »)
+  async creerPartie(joueurs, reglages, modele) { return (await this.appel('POST', '/parties', { joueurs, reglages, ...modele })).partie; }
   evenement(partie, e) { return this.appel('POST', `/parties/${partie}/evenements`, { id: crypto.randomUUID(), ...e }); }
   retour(partie, id, voulait_parler) { return this.appel('POST', `/parties/${partie}/retours`, { id, voulait_parler }); }
+  // après coup : à ce tour, c'était plutôt à ce joueur de parler (null : à personne)
+  plutot(partie, tour, joueur) { return this.appel('POST', `/parties/${partie}/retours`, { tour, plutot: joueur }); }
   finir(partie) { return this.appel('DELETE', `/parties/${partie}`); }
-  apprendre() { return this.appel('POST', '/apprendre', {}); }
+  apprendre(modele) { return this.appel('POST', '/apprendre', { modele }); }
 
   // Mène un débat complet. faireParler(decision) appelle le LLM et renvoie { texte, vise? } ou null si le joueur passe.
   async debattre(partie, { duree, faireParler, surMessage = () => {}, attendre = s => new Promise(f => setTimeout(f, s * 1000)) }) {

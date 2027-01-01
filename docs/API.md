@@ -64,9 +64,11 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
 | Requête | Corps | Réponse |
 |---|---|---|
 | `GET /sante` | | `{ok, version, retours, parties, mode, usage, limites, calcul_ms…}` (`impact` : ce que chaque aide apporte, dès deux veilles mesurées ; pour une seule, `apprentissage.impact` dans `GET /veilles/{nom}`) ; seulement `{ok}` sans clé quand il en faut une |
-| `POST /parties` | `{joueurs, reglages?}` | `201 {partie}` |
+| `POST /parties` | `{joueurs, reglages?, modele?, signaux?, signaux_habituels?}` | `201 {partie, modele}` ; voir [Tes propres signaux](#tes-propres-signaux) |
 | `POST /parties/{partie}/evenements` | un événement | une décision |
 | `POST /parties/{partie}/retours` | `{id, voulait_parler}` | `{ok}` (réponse à un sondage) |
+| `POST /parties/{partie}/retours` | `{tour, plutot}` | `{ok}` : à ce `tour`, c'était plutôt à ce joueur de parler (`null` : à personne). Voir [Apprendre de vrais choix](#apprendre-de-vrais-choix) |
+| `POST /choix` | `{choix, modele?, signaux?, signaux_habituels?}` | `{ajoutes, choix}` : de vrais choix jugés ailleurs, 1000 tours et 256 Ko au plus par envoi |
 | `DELETE /parties/{partie}` | | `{ok}` |
 | `GET /debat` | | son tableau de bord (page web) ; celui des veilles est sur `/` |
 | `GET /parties` | | `{parties: [{partie, finie, essai, joueurs, evenements, paroles, passes}]}` |
@@ -74,9 +76,9 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
 | `POST /demo` | | `{ok}` : une partie entre faux joueurs, non enregistrée |
 | `GET /parties/{partie}/suivi?depuis=N` | | état et événements après le numéro N, **secrets compris** |
 | `POST /parties/{partie}/joueurs` | `{nom, sensibilite}` | `{ok}` : change la sensibilité en cours de partie |
-| `GET /reseau` | | version, retours, poids, et pour chaque signal : phrase, sens, importance par défaut |
-| `POST /apprendre` | | `{appris, version, raison?, controle?}` ; `controle` : bonnes décisions sur des cas cachés, avant et après |
-| `POST /version` | `{version}` | `{version}` (0 = réseau de départ) |
+| `GET /reseau?modele=` | | version, retours, choix, correction apprise, et pour chaque signal : phrase, sens, importance par défaut |
+| `POST /apprendre` | `{modele?}` | `{appris, version, raison?, controle?}` ; `controle` : bonnes décisions sur des débats cachés, avec la formule (`depart`) et le réseau (`entraine`). S'il ne la bat pas de façon sûre, `appris` vaut `false` et la formule décide |
+| `POST /version` | `{version, modele?}` | `{version}` (0 = la formule seule) |
 
 Sans jeton, le service ne répond qu'aux adresses `localhost` et `127.0.0.1`. Avec ou sans jeton, il refuse les requêtes venant d'une autre page web.
 
@@ -103,7 +105,7 @@ Les parties sont en mémoire : un redémarrage les perd. Les 20 dernières parti
 
 ## Événements
 
-Champs communs, facultatifs : `id` (le même `id` renvoyé deux fois ne compte qu'une fois : utile pour réessayer sans risque) et `quand` (secondes ; heure du service par défaut. En fournir un pour **tous** les événements d'une partie, ou pour aucun).
+Champs communs, facultatifs : `id` (le même `id` renvoyé deux fois ne compte qu'une fois : utile pour réessayer sans risque) et `quand` (secondes ; heure du service par défaut. En fournir un pour **tous** les événements d'une partie, ou pour aucun) et `valeurs` (tes propres signaux, voir plus bas).
 
 | `type` | Champs |
 |---|---|
@@ -118,6 +120,59 @@ Champs communs, facultatifs : `id` (le même `id` renvoyé deux fois ne compte q
 
 `vise` : `{"Marc": "accuse"}`, tons `accuse`, `question`, `defend`, `mentionne`. Sans ce champ, le service cherche les noms et quelques mots français dans le texte. C'est un secours : il ne comprend ni l'ironie, ni « celui qui a voté en dernier ». Envoyer `{}` si personne n'est visé.
 
+## Tes propres signaux
+
+Les signaux habituels viennent des événements : accusé, interpellé, silencieux… Ton application peut ajouter les siens, jusqu'à 100 en tout, sans toucher au code d'Awaike :
+
+```json
+{
+  "joueurs": [{"nom": "Ana"}, {"nom": "Bob"}],
+  "modele": "support-client",
+  "signaux": {
+    "competence": {"importance": 0.9, "explication": "c'est mon domaine"},
+    "urgence": {"importance": 0.8, "explication": "un client attend"},
+    "occupe": {"effet": "baisse", "importance": 0.9, "leve_par": ["urgence"]}
+  }
+}
+```
+
+| Champ | Défaut | |
+|---|---|---|
+| `effet` | `hausse` | `hausse` donne envie de parler, `baisse` retient |
+| `importance` | 0,5 | 0,05 à 1. Un joueur peut avoir la sienne, dans ses `importances` |
+| `explication` | le nom | phrase reprise dans `raisons` et dans le tableau de bord |
+| `leve_par` | | pour une `baisse` : les besoins qui effacent ce frein, à la mesure de leur force |
+
+Joindre ensuite leurs valeurs, de 0 à 1, à n'importe quel événement. Elles tiennent jusqu'à la valeur suivante ; 0 au départ :
+
+```json
+{"type": "tic", "valeurs": {"Bob": {"competence": 0.7, "occupe": 1}}}
+```
+
+- `modele` est obligatoire avec `signaux` : il garde les signaux, les retours et le réseau, à part du modèle habituel. 20 modèles au plus. Ensuite, son nom suffit.
+- `"signaux_habituels": false` : seulement les tiens. Utile si ton application calcule déjà tout.
+- Ajouter ou retirer un signal garde les retours et les choix ; le réseau, lui, est à entraîner de nouveau.
+
+## Apprendre de vrais choix
+
+« Parle » ou « passe » dit si le réveil était utile, pas qui a été oublié. Un juge, humain ou LLM, peut le dire : chaque décision prise pendant un débat porte un `tour`.
+
+```json
+{"tour": "a1b2c3d4e5f6-7", "plutot": "Emma"}
+```
+
+Les 500 derniers tours d'une partie ouverte peuvent être jugés. Après coup, ou depuis une autre application, envoyer les tours entiers à `POST /choix` :
+
+```json
+{"modele": "support-client", "choix": [
+  {"partie": "p1", "candidats": {"Ana": {"valeurs": {"urgence": 1}}, "Bob": {"valeurs": {"competence": 0.7}}}, "choix": "Ana"}
+]}
+```
+
+**Juger des débats entiers, y compris les tours où le bon joueur a parlé.** Avec seulement les erreurs, n'importe quel réseau semblerait meilleur ; Awaike refuse alors de conclure. Il faut 30 choix venus de 5 parties. `partie` sert à juger le réseau sur des parties qu'il n'a pas vues.
+
+`python debat/choix.py choix.json` fait la comparaison sur un fichier de ce format, sans service.
+
 ## Décisions
 
 | `decision` | Que faire |
@@ -131,6 +186,7 @@ Champs communs, facultatifs : `id` (le même `id` renvoyé deux fois ne compte q
 {
   "decision": "parler",
   "id": "a1b2c3d4e5f6-7",
+  "tour": "a1b2c3d4e5f6-7",
   "joueur": "Marc",
   "envie": 0.98,
   "raisons": ["on m'accuse", "je n'ai pas parlé depuis longtemps"],

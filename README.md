@@ -46,7 +46,7 @@ veille.donner(latence=840, tickets="Le site est très lent")
 
 ## Module débats
 
-Quand plusieurs agents IA écoutent la même conversation, ce module choisit lequel prend la parole. Il a son propre tableau de bord, à l'adresse `/debat`. Voir [docs/INTEGRATION.md](docs/INTEGRATION.md) et [docs/FONCTIONNEMENT.md](docs/FONCTIONNEMENT.md), écrits à partir d'un premier usage dans un jeu.
+Quand plusieurs agents IA écoutent la même conversation, ce module choisit lequel prend la parole, à partir de signaux habituels ou des tiens. Une formule décide ; un réseau ne la corrige que s'il a fait mieux sur des débats jamais vus. Il a son propre tableau de bord, à l'adresse `/debat`. Voir [docs/INTEGRATION.md](docs/INTEGRATION.md) et [docs/FONCTIONNEMENT.md](docs/FONCTIONNEMENT.md), écrits à partir d'un premier usage dans un jeu.
 
 ## Que contient ce dépôt ?
 

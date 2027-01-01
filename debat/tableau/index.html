@@ -29,7 +29,7 @@
  <div class="deux"><div id="fiche"><div class="haut"><h2 id="qui"></h2><select id="choix" aria-label="Joueur affiché"></select></div><p id="avis"></p><h3>Ce qu'il perçoit</h3><div id="signaux"></div></div>
   <div><div class="haut"><h2>Qui vise qui</h2><select id="ton" aria-label="Type de message"><option value="">Tous les messages</option><option value="accuse">Accusations</option><option value="question">Questions</option><option value="defend">Défenses</option><option value="mentionne">Mentions</option></select></div><p class="doux">En ligne, celui qui parle. En colonne, celui dont il parle.</p><div class="large"><table id="matrice"></table></div></div></div></div></section>
 
-<section id="v-reseau" role="tabpanel" hidden><h2>Le réseau de neurones</h2><p id="legende"></p>
+<section id="v-reseau" role="tabpanel" hidden><h2>Ce qui donne envie de parler</h2><p id="legende"></p>
  <div class="cmd"><select id="vue" aria-label="Ce que montre le schéma"><option value="poids">Force des liaisons</option><option value="signal">Ce qui passe en ce moment</option><option value="appris">Ce que l'entraînement a changé</option></select><button id="calme">Tout remettre à zéro</button><button id="suivre" hidden></button></div>
  <svg id="n" role="img" aria-label="Schéma du réseau : signaux, neurones, envie de parler"></svg><div class="cle" id="cle"><span><i style="background:var(--rose)"></i>pousse à parler</span><span><i style="background:var(--brun)"></i>retient</span></div>
  <h3>Essayer des signaux</h3><p class="doux">Bouge un curseur pour voir l'envie de parler changer. C'est un essai : rien n'est envoyé au jeu. En brun, les signaux qui retiennent.</p>
@@ -38,7 +38,7 @@
 
 <section id="v-appris" role="tabpanel" hidden><h2>Apprentissage</h2><p id="appris"></p><div class="cmd"><button id="entrainer" class="fort">Entraîner le réseau</button><select id="version" aria-label="Version du réseau en service"></select></div><p id="msg" role="status"></p>
  <div class="deux"><div><h3>Réveils inutiles</h3><p class="doux" id="tendancet"></p><svg id="tendance" role="img" aria-label="Part de réveils inutiles au fil des retours"></svg></div>
- <div><h3>Les versions</h3><p class="doux">Note sur des retours cachés au réseau pendant un entraînement d'essai. 50 % : pas mieux que le hasard.</p><div class="large"><table id="versions"></table></div></div></div></section>
+ <div><h3>Les versions</h3><p class="doux">Note sur des débats cachés au réseau pendant un entraînement d'essai.</p><div class="large"><table id="versions"></table></div></div></div></section>
 
 <section id="v-service" role="tabpanel" hidden><h2>Le service</h2><div id="etatService"></div>
  <h3>Parties</h3><div class="large"><table id="parties"></table></div><button id="telecharger" class="avec">Télécharger la partie affichée</button>

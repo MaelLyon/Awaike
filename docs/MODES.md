@@ -55,7 +55,7 @@ awaike.fermer()
 - `veille.corriger_mesure("colère", texte, False)` : ce message n'est pas de la colère.
 - `awaike.tableau()` ouvre le tableau de bord du programme et rend son adresse.
 - Une demande incorrecte lève `awaike.Refus`.
-- Module débats : `awaike.creer_partie(agents)`, puis `partie.debattre(faire_parler)` ou `await partie.debattre_async(faire_parler)`.
+- Module débats : `awaike.creer_partie(agents)`, puis `partie.debattre(faire_parler)` ou `await partie.debattre_async(faire_parler)`. Avec tes signaux : `creer_partie(agents, modele="support", signaux={…})`, `partie.mesurer({"Bob": {"urgence": 1}})`, `partie.plutot(tour, "Ana")`.
 
 Une application dans un autre langage utilise le mode local ou SaaS : le moteur est en Python.
 

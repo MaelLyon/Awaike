@@ -10,6 +10,7 @@ Rien ici n'est commencé, sauf mention. Effort : S (quelques heures), M (quelque
 | **Mesurer la création par Claude** sur de vraies phrases, avec et sans veilles passées. Elle existe, mais n'a été testée que face à un faux Claude | Savoir s'il s'améliore vraiment | S |
 | **Connexion Google, Microsoft et Slack** en un clic, base SQL | Brancher sa messagerie sans mot de passe d'application | L |
 | **Mesurer l'économie** : appels évités et coût, face à un LLM appelé à chaque nouveauté | L'argument de vente | S |
+| **Refaire la comparaison du module débats** avec les signaux d'origine de vrais débats | Savoir si le réseau bat la formule | S |
 
 ## Mieux décider
 

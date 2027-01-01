@@ -10,7 +10,7 @@ import asyncio, importlib, os, sys, threading, time
 
 _ICI = os.path.dirname(os.path.abspath(__file__))
 _BASE = _ICI if os.path.isdir(os.path.join(_ICI, "debat")) else os.path.dirname(_ICI)      # installé avec pip, ou lancé depuis le dépôt
-_NOMS = ("moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "variantes", "creation", "socle", "impact", "lexique", "sens", "assistant", "branchements", "texte", "simulation")
+_NOMS = ("choix", "moteur", "serveur", "comptes", "partie_simulee", "veille", "veilles", "variantes", "creation", "socle", "impact", "lexique", "sens", "assistant", "branchements", "texte", "simulation")
 
 
 def _charger():
@@ -56,15 +56,20 @@ class Awaike:
         return s._appel("POST", "/proposer", {"phrase": phrase, "llm": llm})
 
     # ----- module débat : plusieurs agents, un seul prend la parole -----
-    def creer_partie(s, joueurs, reglages=None):
-        return Partie(s, s.service.creer({"joueurs": joueurs, "reglages": reglages}).id)
+    def creer_partie(s, joueurs, reglages=None, modele=None, signaux=None, signaux_habituels=None):
+        """signaux : ceux que ton application mesure, sous le nom « modele » (docs/API.md, « Tes propres signaux »)"""
+        return Partie(s, s.service.creer({"joueurs": joueurs, "reglages": reglages, "modele": modele, "signaux": signaux, "signaux_habituels": signaux_habituels}).id)
 
-    def apprendre(s):
-        return s._appel("POST", "/apprendre")
+    def choix(s, choix, modele=None, signaux=None, signaux_habituels=None):
+        """De vrais choix jugés ailleurs : [{"partie": "p1", "candidats": {"Emma": {"valeurs": {"accuse": 1}}, …}, "choix": "Emma"}]"""
+        return s._appel("POST", "/choix", {"choix": choix, "modele": modele, "signaux": signaux, "signaux_habituels": signaux_habituels})
 
-    def revenir(s, version):
-        """0 = réseau de départ"""
-        return s._appel("POST", "/version", {"version": version})
+    def apprendre(s, modele=None):
+        return s._appel("POST", "/apprendre", {"modele": modele})
+
+    def revenir(s, version, modele=None):
+        """0 = la formule seule"""
+        return s._appel("POST", "/version", {"version": version, "modele": modele})
 
     def sante(s):
         return s._appel("GET", "/sante")
@@ -200,11 +205,19 @@ class Partie:
         """À appeler après « relancer_dans » secondes sans événement."""
         return s.evenement("tic")
 
+    def mesurer(s, valeurs):
+        """Signaux mesurés par l'application : {"Emma": {"urgence": 0.8}}. Ils tiennent jusqu'à la valeur suivante."""
+        return s.evenement("tic", valeurs=valeurs)
+
     def regler(s, joueur, sensibilite):
         s.awaike._appel("POST", f"/parties/{s.id}/joueurs", {"nom": joueur, "sensibilite": sensibilite})
 
     def retour(s, id, voulait_parler):
         s.awaike._appel("POST", f"/parties/{s.id}/retours", {"id": id, "voulait_parler": voulait_parler})
+
+    def plutot(s, tour, joueur):
+        """Après coup : au tour « tour » d'une décision, c'était plutôt à ce joueur de parler (None : à personne)."""
+        s.awaike._appel("POST", f"/parties/{s.id}/retours", {"tour": tour, "plutot": joueur})
 
     def finir(s):
         s.awaike._appel("DELETE", f"/parties/{s.id}")

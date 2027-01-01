@@ -1,6 +1,6 @@
-# Module débats : intégration dans une application de jeu
+# Module débats : intégration dans une application
 
-Ce guide s'adresse à la personne ou à l'IA qui modifie **l'application de loup-garou**. Rien n'est à changer dans ce dépôt.
+Ce guide s'adresse à la personne ou à l'IA qui modifie **l'application**. L'exemple est un jeu de loup-garou entre IA ; la marche est la même pour tout groupe d'agents. Rien n'est à changer dans ce dépôt, même pour ajouter [ses propres signaux](API.md#tes-propres-signaux).
 
 Il décrit la version par HTTP. Pour une application en Python sans service séparé, ou pour un service partagé entre clients, voir [MODES.md](MODES.md).
 
@@ -126,7 +126,9 @@ Chaque prise de parole et chaque « passe » est enregistrée automatiquement. A
 await veille.apprendre();   // { appris: true, version: 1, retours: 64 }
 ```
 
-Il faut au moins 20 retours, dont 4 de chaque sorte. À lancer entre deux parties. `POST /version {"version": 0}` revient au départ.
+Il faut au moins 20 retours, dont 4 de chaque sorte, venus de 5 parties. À lancer entre deux parties. Le réseau n'est gardé que s'il bat la formule sur des parties qu'il n'a pas vues. `POST /version {"version": 0}` revient à la formule.
+
+Le plus instructif est de dire qui aurait dû parler : `veille.plutot(partie, d.tour, 'Emma')`, ou `null` pour personne. Juger des débats entiers, pas seulement les erreurs : voir [API.md](API.md#apprendre-de-vrais-choix).
 
 Ces retours ne montrent que les réveils inutiles, pas les occasions ratées : à force, le réseau peut pencher d'un côté. Pour les découvrir, mettre `sondage: 0.05` dans les réglages : de temps en temps, la décision contient `sondage: {id, joueur}`. Demander alors à ce joueur s'il aurait voulu parler, puis `veille.retour(partie, id, true ou false)`. **Chaque sondage coûte un appel au LLM.**
 

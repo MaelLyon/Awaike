@@ -29,12 +29,12 @@ def dit(p, auteur, texte, t=1, **k):
     return p.evenement({"type": "message", "auteur": auteur, "texte": texte, "quand": t, **k})
 
 
-# le réseau reste juste quel que soit le nombre de signaux
+# l'ancien réseau, importé directement par des applications : il reste juste quel que soit le nombre de signaux
 import numpy as np
 
 origine = dict(moteur.SIGNAUX)
-for n in (9, 20, 44, 80):
-    moteur.SIGNAUX.update({f"autre_{i}": (0.5, "baisse" if i % 9 == 0 else "hausse", f"autre signal {i}") for i in range(n - 9)})
+for n in (10, 20, 44, 80):
+    moteur.SIGNAUX.update({f"autre_{i}": (0.5, "baisse" if i % 9 == 0 else "hausse", f"autre signal {i}") for i in range(n - len(origine))})
     r, A = moteur.ReseauDebat(), [[v[0] for v in moteur.SIGNAUX.values()]]
     X = np.zeros((1, n))
     calme = r.envies(X, A, [0.5])[0]
@@ -77,7 +77,7 @@ assert refuse(p.evenement, {"type": "passe", "joueur": "Marc"})
 p = partie()
 dit(p, "Léa", "x", vise={"Marc": "mentionne"})
 x, m = p.signaux(p.joueurs["Marc"], 1), p.joueurs["Marc"]
-envies = [C.reseau.envies(x[None], [m.A], [S])[0] for S in (0.1, 0.3, 0.5, 0.7)]
+envies = [C.envies(x[None], [m.A], [S])[0] for S in (0.1, 0.3, 0.5, 0.7)]
 assert envies == sorted(envies) and envies[0] < 0.5 < envies[2], envies
 # secret : un message privé n'est jamais donné aux autres
 p = Partie(C, J)
@@ -124,17 +124,94 @@ assert len(C.retours) == n + 1 and refuse(p.retour, d["sondage"]["id"], True) an
 # apprentissage, versions, redémarrage
 dos = tempfile.mkdtemp()
 c = Cerveau(dos)
-assert not c.apprendre()["appris"]
+assert not c.apprendre()["appris"] and c.apprendre()["version"] == 0
 for i in range(8):
     simuler.debat(c, i)
-avant = c.reseau.p["V"].copy()
 r = c.apprendre()
 assert (r["appris"], r["version"], r["retours"]) == (True, 1, len(c.retours)) and r["controle"]["entraine"] > r["controle"]["depart"], r
 c2 = Cerveau(dos)
 assert c2.controles[1]["retours"] == len(c.retours) and c2.version == 1 and len(c2.retours) == len(c.retours) and (c2.reseau.p["V"] == c.reseau.p["V"]).all()
 c2.revenir(0)
-assert (c2.reseau.p["V"] == avant).all() and refuse(c2.revenir, 9)
+assert not c2.reseau.p["V"].any() and refuse(c2.revenir, 9) and Cerveau(dos).version == 0        # le retour à la formule survit au redémarrage
+# un retour enregistré par une ancienne version, sans les autres joueurs ni tous les signaux, reste lisible
+with open(os.path.join(dos, "retours.jsonl"), "w", encoding="utf8") as f:
+    f.write(json.dumps({"signaux": ["accuse", "disparu"], "X": [0.7, 1], "A": [0.9, 0.5], "S": 0.5, "Y": True}) + "\n")
+v = Cerveau(dos).retours[0]
+assert v["X"][0][moteur.NOMS.index("accuse")] == 0.7 and sum(v["X"][0]) == 0.7 and v["qui"] == 0 and len(v["A"][0]) == len(moteur.NOMS)
 shutil.rmtree(dos)
+
+# un besoin fort lève le frein : accusé juste après avoir parlé, Marc peut répondre
+p = partie()
+dit(p, "Marc", "Bonjour", vise={})
+assert dit(p, "Léa", "x", 2, vise={"Marc": "mentionne"})["envies"]["Marc"] < 0.5
+p = partie()
+dit(p, "Marc", "Bonjour", vise={})
+d = dit(p, "Léa", "x", 2, vise={"Marc": "accuse"})
+assert d["joueur"] == "Marc" and d["envie"] > 0.9, d
+# deux joueurs qui accaparent le débat laissent la place, à besoin égal
+p = partie()
+for i in range(6):
+    dit(p, ("Léa", "Marc")[i % 2], "x", i, vise={})
+DOMINE = moteur.NOMS.index("domine")
+assert [p.signaux(p.joueurs[n], 6)[DOMINE] > 0.9 for n in ("Léa", "Marc", "Inès", "Zoé")] == [True, True, False, False]
+d = dit(p, "Léa", "x", 7, vise={"Marc": "accuse", "Zoé": "accuse"})
+assert d["joueur"] == "Zoé" and d["envies"]["Marc"] < d["envies"]["Zoé"], d
+p = partie(J[:2])
+for i in range(6):
+    dit(p, ("Léa", "Marc")[i % 2], "x", i, vise={})
+assert p.signaux(p.joueurs["Léa"], 6)[DOMINE] == 0                                            # à deux, rien d'anormal
+
+# signaux libres : un autre usage que le jeu, avec ou sans les signaux habituels
+METIER = {"competence": {"importance": 0.9, "explication": "c'est mon domaine"}, "occupe": {"effet": "baisse", "importance": 0.9, "leve_par": ["urgence"]}, "urgence": {"importance": 0.9}}
+K = Cerveau(**moteur.lire_signaux(METIER, False), nom="support")
+p = Partie(K, J)
+p.evenement({"type": "phase", "phase": "debat", "quand": 0})
+d = p.evenement({"type": "tic", "quand": 1, "valeurs": {"Zoé": {"competence": 1}, "Inès": {"competence": 1, "occupe": 1}}})
+assert d["joueur"] == "Zoé" and d["raisons"] == ["c'est mon domaine"] and d["envies"]["Inès"] < 0.1, d
+p.evenement({"type": "passe", "joueur": "Zoé", "quand": 2, "valeurs": {"Zoé": {"competence": 0}, "Inès": {"urgence": 1}}})
+assert p.attendu["joueur"] == "Inès", p.attendu                                          # l'urgence lève « occupé », et « competence » tenait encore
+for e in ({"valeurs": []}, {"valeurs": {"Zoé": {"accuse": 1}}}, {"valeurs": {"Zoé": {"competence": 2}}}, {"valeurs": {"Max": {}}}):
+    assert refuse(p.evenement, {"type": "tic", "quand": 3, **e}), e
+assert refuse(partie().evenement, {"type": "tic", "valeurs": {"Léa": {"accuse": 1}}})       # un signal habituel est mesuré par Awaike
+assert Cerveau(**moteur.lire_signaux(METIER)).noms == moteur.NOMS + list(METIER)
+for x in ([], {}, {"A": {}}, {"a": 1}, {"a": {"effet": "haut"}}, {"a": {"importance": 0}}, {"a": {"poids": 1}}, {"a": {"effet": "baisse"}}, {"a": {"leve_par": ["a"]}}, {"a": {}, "b": {"effet": "baisse", "leve_par": ["c"]}}):
+    assert refuse(moteur.lire_signaux, x, False), x
+assert refuse(moteur.lire_signaux, {"accuse": {}}) and moteur.lire_signaux({"accuse": {}}, False)["libres"] == ["accuse"]
+
+# « c'était plutôt à Emma » : noté avec tous les candidats du tour
+p = partie()
+d = dit(p, "Léa", "Marc est un loup")
+n = len(C.choix)
+assert refuse(p.plutot, d["tour"], "Max") and refuse(p.plutot, "x", None)
+p.plutot(d["tour"], "Inès")
+assert len(C.choix) == n + 1 and C.choix[-1]["choix"] == 2 and len(C.choix[-1]["X"]) == 4 and refuse(p.plutot, d["tour"], "Inès")
+
+
+# le réseau apprend à comparer les candidats, et n'est gardé que s'il bat la formule sur des parties jamais vues
+def choix_simules(juge, n=240):
+    g, L = np.random.default_rng(1), []
+    for i in range(n):
+        X = np.where(g.random((5, 3)) < 0.5, 0, g.random((5, 3)))
+        L.append({"partie": f"p{i // 12}", "candidats": {f"j{k}": {"valeurs": dict(zip(METIER, map(float, X[k])))} for k in range(5)}, "choix": juge(X, g)})
+    return L
+
+
+K = Cerveau(**moteur.lire_signaux(METIER, False))
+K.importer(choix_simules(lambda X, g: f"j{np.argmax(X[:, 0] - 0.8 * X[:, 2])}"))          # ce juge-là préfère les compétents qui ne sont pas pressés
+r = K.apprendre()
+assert r["appris"] and r["controle"]["sur"] == "choix" and r["controle"]["entraine"] > r["controle"]["depart"] + 0.2, r
+assert K.envies([[0, 0, 0]] * 3, [[0.9, 0.9, 0.9]] * 3, [0.5] * 3).max() < 0.2               # jamais « personne » dans ces choix : le calme reste calme
+K = Cerveau(**moteur.lire_signaux(METIER, False))
+K.importer(choix_simules(lambda X, g: f"j{g.integers(5)}"))                                # un juge qui tire au sort n'apprend rien
+r = K.apprendre()
+assert not r["appris"] and K.version == 0 and "formule" in r["raison"], r
+K = Cerveau(**moteur.lire_signaux(METIER, False))
+formule = lambda X: int(np.argmax(moteur.choix.formule(X, [[0.9, 0.9, 0.9]] * 5, [0.5] * 5, [1, -1, 1])))
+K.importer(choix_simules(lambda X, g: f"j{(formule(X) + 1) % 5}"))                         # seulement des erreurs : la comparaison serait faussée
+assert "que ses erreurs" in K.apprendre()["raison"] and K.version == 0
+L = choix_simules(lambda X, g: None, 2)
+for x in ([], [{}], [{**L[0], "choix": "j9"}], [{**L[0], "partie": None}], [L[0], {**L[1], "candidats": {"a": {"valeurs": {"z": 1}}}}]):
+    assert refuse(K.importer, x), x
 print("moteur : tout est bon")
 
 # service HTTP et clients
@@ -173,6 +250,28 @@ try:
     v.evenement(id, type="tic"); assert False
 except RuntimeError as e:
     assert "404" in str(e)
+# un modèle à soi, par HTTP : il garde ses signaux et ses choix, séparés du modèle habituel
+id = v.creer_partie(J, modele="support", signaux=METIER, signaux_habituels=False)
+d = v.evenement(id, type="phase", phase="debat", quand=0, valeurs={"Zoé": {"competence": 1}})
+d = v.evenement(id, type="tic", quand=1)
+assert d["joueur"] == "Zoé", d
+v.plutot(id, d["tour"], "Léa")
+e = v.appel("GET", "/reseau?modele=support")
+assert list(e["signaux"]) == list(METIER) and e["choix"] == 1 and v.appel("GET", "/reseau")["choix"] == 0
+assert v.appel("GET", f"/parties/{id}/suivi")["modele"] == "support" and v.apprendre("support")["appris"] is False
+r = v.appel("POST", "/choix", {"modele": "support", "choix": choix_simules(lambda X, g: None, 3)})
+assert r == {"ajoutes": 3, "choix": 4}, r
+v.finir(id)
+for corps in ({"signaux": METIER}, {"modele": "inconnu"}, {"modele": "../x", "signaux": METIER}, {"modele": "habituel", "signaux": METIER}):
+    assert brut("/parties", json.dumps({"joueurs": J, **corps}).encode()) == 400, corps
+# sur disque, le modèle se retrouve sans redonner ses signaux ; en ajouter un garde les choix
+dos = tempfile.mkdtemp()
+s1 = serveur.Service(dos)
+s1.traiter("POST", "/choix", {"modele": "support", "signaux": METIER, "signaux_habituels": False, "choix": choix_simules(lambda X, g: "j0", 3)})
+s2 = serveur.Service(dos)
+assert len(s2.modele("support").choix) == 3 and s2.modele("support").leve
+assert len(s2.modele("support", {"signaux": {**METIER, "calme": {}}, "signaux_habituels": False}).choix[0]["X"][0]) == 4
+shutil.rmtree(dos)
 print("service et client Python : tout est bon")
 if shutil.which("node"):
     js = """import { Veille } from %s; const v = new Veille({ url: %s, jeton: 'secret' }); let n = 0;
@@ -208,7 +307,7 @@ v.appel("POST", f"/parties/{id}/joueurs", {"nom": "Marc", "sensibilite": 0.1})
 assert v.appel("GET", f"/parties/{id}/suivi")["joueurs"][1]["sensibilite"] == 0.1
 v.finir(id)
 n = v.appel("GET", "/reseau")          # suffit à dessiner le réseau sans aucune partie
-assert len(n["signaux"]) == len(n["signe"]) == len(n["importances"]) == len(moteur.NOMS) and len(n["p"]["U"][0]) == 4 * len(moteur.NOMS) + 1
+assert len(n["signaux"]) == len(n["signe"]) == len(n["importances"]) == len(moteur.NOMS) and n["formule"] and n["correction"] is None
 assert v.appel("GET", f"/parties/{id}/suivi")["finie"]
 # sans jeton : seule cette machine, et aucune autre page web, peut lire ou piloter le service
 libre = serveur.lancer(port=0)

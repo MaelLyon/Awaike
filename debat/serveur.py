@@ -10,7 +10,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 RACINE = os.path.dirname(ICI)
 ACCUEIL = next(d for d in (os.path.join(RACINE, "awaike"), RACINE) if os.path.exists(os.path.join(d, "veilles.py")))      # dépôt, ou paquet installé
 sys.path[:0] = [ICI, ACCUEIL]
-import moteur, partie_simulee, sens, variantes, veilles
+import choix, moteur, partie_simulee, sens, variantes, veilles
 import creation, impact, socle
 from moteur import Refus
 
@@ -25,6 +25,7 @@ def _commit():
 
 COMMIT = _commit()
 LOCAL = ("127.0.0.1", "localhost", "::1")
+MODELES_MAX = 20       # modèles de signaux différents, par application
 TAILLE_MAX, FINIES_MAX, FLUX_MAX, OUBLI_PARTIE = 256 * 1024, 20, 20, 6 * 3600
 PAGES = {  # le tableau de bord ; ces fichiers ne contiennent aucune donnée de partie
     "/": (ACCUEIL + "/tableau/index.html", "text/html"), "/awaike.js": (ACCUEIL + "/tableau/awaike.js", "text/javascript"), "/awaike.css": (ACCUEIL + "/tableau/awaike.css", "text/css"),
@@ -41,6 +42,7 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations, socle.So
 
     def __init__(s, dossier=None, mode="local", nom=None, limites=None):
         s.cerveau, s.parties, s.finies, s.verrou = moteur.Cerveau(dossier), {}, {}, threading.Lock()
+        s.cerveaux = {moteur.HABITUEL: s.cerveau}
         s.mode, s.nom, s.dossier = mode, nom, dossier
         s.limites = {"parties": 1000, "evenements_mois": None, **(limites or {})}
         s.change, s.numero, s.flux_ouverts = threading.Condition(s.verrou), 0, 0          # réveille les tableaux de bord ouverts
@@ -78,6 +80,46 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations, socle.So
         return {"ok": True, **COMMIT, "version": s.cerveau.version, "retours": len(s.cerveau.retours), "oui": oui, "parties": len(s.parties), "veilles": len(s.veilles), "mode": s.mode, "nom": s.nom, "depuis": round(time.time() - s.debut), "maintenant": round(time.time(), 2),
                 "calcul_ms": {"moyen": round(sum(d) / len(d), 2), "p95": round(d[int(len(d) * 0.95)], 2)} if d else None, "usage": s.usage, "limites": s.limites, "conserve": bool(s.dossier), "claude": creation.pret(), "partage": {"accord": s.accord} if s.voisins else None, "impact": impact.reunir([v.impact for v in s.veilles.values() if not v.essai])}
 
+    # ----- modèles du module débats -----
+    def modele(s, nom=None, d=None):
+        """Le cerveau d'un modèle : ses signaux, ce qu'il a appris. d : une demande qui peut déclarer ses signaux."""
+        nom, d = nom or moteur.HABITUEL, d or {}
+        if not isinstance(nom, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", nom):
+            raise Refus("« modele » : 40 minuscules, chiffres, « - » ou « _ » au plus")
+        if d.get("signaux") is None:
+            if d.get("signaux_habituels") is not None:
+                raise Refus("« signaux_habituels » accompagne « signaux »")
+            if nom not in s.cerveaux:
+                f = s.dossier and os.path.join(s.dossier, "modeles", nom, "signaux.json")
+                if not f or not os.path.exists(f):
+                    raise Refus(f"modèle inconnu : {nom}. Le déclarer avec « signaux »")
+                with open(f, encoding="utf8") as g:
+                    s._ouvrir_modele(nom, json.load(g))
+            return s.cerveaux[nom]
+        if nom == moteur.HABITUEL:
+            raise Refus("avec « signaux », donner un nom au « modele », par exemple \"mon-jeu\"")
+        recu = {"signaux": d["signaux"], "habituels": d.get("signaux_habituels", True)}
+        if nom not in s.cerveaux or s.cerveaux[nom].declare != recu:
+            s._ouvrir_modele(nom, recu, True)
+        return s.cerveaux[nom]
+
+    def _ouvrir_modele(s, nom, recu, ecrire=False):
+        lus = moteur.lire_signaux(recu["signaux"], recu["habituels"])
+        racine = s.dossier and os.path.join(s.dossier, "modeles")
+        connus = {*s.cerveaux, *(os.listdir(racine) if racine and os.path.isdir(racine) else [])} - {moteur.HABITUEL}
+        if nom not in connus and len(connus) >= MODELES_MAX:
+            raise Trop(f"{MODELES_MAX} modèles au plus")
+        c = moteur.Cerveau(racine and os.path.join(racine, nom), nom=nom, **lus)
+        if not racine and nom in s.cerveaux:            # rien sur disque : on garde ce qui est en mémoire, si les signaux sont les mêmes
+            a = s.cerveaux[nom]
+            if a.noms == c.noms:
+                c.retours, c.choix, c.reseau, c.version, c.controles = a.retours, a.choix, a.reseau, a.version, a.controles
+        c.declare = recu
+        if racine and ecrire:
+            with open(os.path.join(racine, nom, "signaux.json"), "w", encoding="utf8") as f:
+                json.dump(recu, f, ensure_ascii=False)
+        s.cerveaux[nom] = c
+
     # ----- parties -----
     def creer(s, d, essai=False):
         with s.verrou:
@@ -88,7 +130,8 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations, socle.So
             s._finir(p.id)                              # partie abandonnée
         if len(s.parties) >= s.limites["parties"]:
             raise Trop("trop de parties ouvertes : terminer les parties finies")
-        p = moteur.Partie(s.cerveau.essai() if essai else s.cerveau, d.get("joueurs"), d.get("reglages"))
+        c = s.modele(d.get("modele"), d)
+        p = moteur.Partie(c.essai() if essai else c, d.get("joueurs"), d.get("reglages"))
         p.essai, p.actif, p.cree = essai, time.time(), time.time()
         if not essai:
             s.compter("parties")
@@ -192,13 +235,14 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations, socle.So
         if chemin.startswith("/veilles"):
             return s._traiter_veilles(methode, chemin, d, q, entier)
         if (methode, chemin) == ("POST", "/parties"):
-            return 201, {"partie": s._creer(d).id}
+            p = s._creer(d)
+            return 201, {"partie": p.id, "modele": p.cerveau.nom}
         if (methode, chemin) == ("GET", "/parties"):
             return 200, {"parties": s._liste()}
         if (methode, chemin) == ("GET", "/reseau"):
-            return 200, s.cerveau.etat()
+            return 200, s.modele(q.get("modele", [None])[0]).etat()
         if (methode, chemin) == ("POST", "/apprendre"):
-            r = s.cerveau.apprendre()
+            r = s.modele(d.get("modele")).apprendre()
             if r["appris"]:
                 s.compter("entrainements")
             return 200, r
@@ -206,8 +250,11 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations, socle.So
             v = d.get("version")
             if isinstance(v, bool) or not isinstance(v, int):
                 raise Refus("« version » doit être un entier")
-            s.cerveau.revenir(v)
+            s.modele(d.get("modele")).revenir(v)
             return 200, {"version": v}
+        if (methode, chemin) == ("POST", "/choix"):
+            c = s.modele(d.get("modele"), d)
+            return 200, {"ajoutes": c.importer(d.get("choix")), "choix": len(c.choix)}
         m = re.fullmatch(r"/parties/([^/]+)(/evenements|/retours|/suivi|/joueurs)?", chemin)
         if not m:
             return 404, {"erreur": "adresse inconnue, voir docs/API.md"}
@@ -228,7 +275,10 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations, socle.So
                 s.compter("paroles")
             return 200, r
         if (methode, m[2]) == ("POST", "/retours"):
-            p.retour(d.get("id"), d.get("voulait_parler"))
+            if "plutot" in d:
+                p.plutot(d.get("tour"), d["plutot"])
+            else:
+                p.retour(d.get("id"), d.get("voulait_parler"))
             return 200, {"ok": True}
         if (methode, m[2]) == ("POST", "/joueurs"):
             p.regler(d.get("nom"), d.get("sensibilite"))
@@ -486,7 +536,6 @@ def principal(args=None, dossier=os.path.join(ICI, "donnees")):
     if a.saas:
         import comptes
         acces = comptes.Comptes(a.dossier)
-        moteur.ReseauDebat()                            # pré-entraînement fait une fois pour tous les clients
         srv = lancer(a.hote, a.port, acces=acces)
         print(f"Clients actifs : {len(acces.lister())}. Créer une clé : python -m awaike cle creer NOM --dossier {a.dossier}", flush=True)
     else:

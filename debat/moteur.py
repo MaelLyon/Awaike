@@ -1,11 +1,12 @@
-"""Débat libre entre joueurs IA : à chaque événement, un petit réseau mesure l'envie de parler de chaque joueur,
-et un arbitre donne la parole à la plus forte envie. Aucun appel à un LLM ici : c'est l'application qui fait parler le joueur."""
-import copy, json, math, os, re, sys, time, unicodedata, uuid
+"""Débat libre entre joueurs IA : à chaque événement, une formule mesure l'envie de parler de chaque joueur, un petit réseau
+la corrige s'il a prouvé qu'il fait mieux (choix.py), et un arbitre donne la parole à la plus forte envie.
+Aucun appel à un LLM ici : c'est l'application qui fait parler le joueur."""
+import copy, glob, json, math, os, re, sys, time, unicodedata, uuid
 
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "poc_taches"))
-import veille
+import choix, veille
 
 # nom du signal : (importance par défaut, sens, explication lisible)
 SIGNAUX = {
@@ -18,8 +19,14 @@ SIGNAUX = {
     "attente":         (0.35, "hausse", "je n'ai pas parlé depuis longtemps"),
     "fin_proche":      (0.30, "hausse", "le débat se termine bientôt"),
     "vient_de_parler": (0.90, "baisse", "je viens de parler ou de passer mon tour"),
+    "domine":          (0.50, "baisse", "je prends plus de place que les autres"),
 }
+LEVE_PAR = {"vient_de_parler": ("accuse", "interpelle")}      # un besoin fort lève ce frein : sinon un accusé qui vient de parler ne peut pas répondre
 NOMS = list(SIGNAUX)
+HABITUEL = "habituel"  # le modèle qui n'a que les signaux ci-dessus
+SIGNAUX_MAX = 100
+RECENTS = 8            # messages regardés pour savoir qui prend trop de place
+TOURS = 500            # tours gardés par partie, pour « c'était plutôt à… »
 MEMOIRE = 600          # événements gardés par partie pour le tableau de bord
 TONS = {"accuse", "question", "defend", "mentionne"}
 REGLAGES = {
@@ -43,7 +50,8 @@ def nombre(x, bas, haut, nom):
 
 # ---------- réseau ----------
 class ReseauDebat(veille.Reseau):
-    """Un seul réseau pour tous les joueurs. La personnalité (sensibilité, importances) est une entrée, jamais un poids."""
+    """Ancien réseau : il imite la formule, sans l'égaler. Les débats ne l'utilisent plus (voir Cerveau) ; il reste ici
+    pour les applications qui l'importent directement."""
 
     def __init__(s, couches=None):
         super().__init__({"entrees": {n: {"effet": e} for n, (_, e, _) in SIGNAUX.items()}}, couches)
@@ -79,97 +87,216 @@ class ReseauDebat(veille.Reseau):
         s.p = s._descente(s.p0, Z, np.concatenate([Yr, Y]), poids, 400, 0.01)
 
 
+def lire_signaux(signaux, habituels=True):
+    """Signaux déclarés par l'application -> {nom: (importance, effet, explication)}, {frein: signaux qui le lèvent}"""
+    if not isinstance(signaux, dict):
+        raise Refus("« signaux » doit ressembler à {\"urgence\": {\"effet\": \"hausse\", \"importance\": 0.8, \"explication\": \"j'ai une urgence\"}}")
+    if not isinstance(habituels, bool):
+        raise Refus("« signaux_habituels » doit être true ou false")
+    tous, leve = (dict(SIGNAUX), {k: list(v) for k, v in LEVE_PAR.items()}) if habituels else ({}, {})
+    for n, d in signaux.items():
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", n):
+            raise Refus(f"signal {n!r} : 40 minuscules, chiffres ou « _ » au plus, en commençant par une lettre")
+        if n in tous:
+            raise Refus(f"signal « {n} » : ce nom est déjà pris par un signal habituel. Choisir un autre nom, ou « signaux_habituels » : false")
+        if not isinstance(d, dict) or set(d) - {"effet", "importance", "explication", "leve_par"}:
+            raise Refus(f"signal « {n} » : champs possibles : effet, importance, explication, leve_par")
+        if d.get("effet", "hausse") not in ("hausse", "baisse"):
+            raise Refus(f"signal « {n} » : « effet » doit être hausse ou baisse")
+        if not isinstance(d.get("explication", n), str) or not 0 < len(d.get("explication", n)) <= 200:
+            raise Refus(f"signal « {n} » : « explication » est une phrase de 200 caractères au plus")
+        tous[n] = (nombre(d.get("importance", 0.5), 0.05, 1, f"importance de {n}"), d.get("effet", "hausse"), d.get("explication", n.replace("_", " ")))
+        if d.get("leve_par"):
+            leve[n] = d["leve_par"]
+    if not 1 <= len(tous) <= SIGNAUX_MAX or not any(e == "hausse" for _, e, _ in tous.values()):
+        raise Refus(f"il faut de 1 à {SIGNAUX_MAX} signaux, dont au moins un qui donne envie de parler (hausse)")
+    for n, L in leve.items():
+        if tous[n][1] != "baisse" or not isinstance(L, list) or not all(isinstance(x, str) and x in tous and tous[x][1] == "hausse" for x in L):
+            raise Refus(f"signal « {n} » : « leve_par » est une liste de signaux à la hausse, et ne vaut que pour un signal à la baisse")
+    return {"signaux": tous, "leve": leve, "libres": list(signaux)}
+
+
 class Cerveau:
-    """Le réseau partagé par toutes les parties, ses retours et ses versions (conservés sur disque si « dossier »)."""
+    """Ce qui note l'envie de parler, partagé par toutes les parties qui ont les mêmes signaux. Version 0 : la formule seule.
+    Versions suivantes : la formule corrigée par un réseau qui compare les candidats, gardé seulement s'il la bat sur des débats jamais vus.
+    Retours, choix et versions sont conservés sur disque si « dossier »."""
     MINIMUM = 20
 
-    def __init__(s, dossier=None, couches=None):
-        s.reseau, s.dossier, s.retours, s.version, s.controles = ReseauDebat(couches), dossier, [], 0, {}
+    def __init__(s, dossier=None, signaux=None, leve=None, libres=(), nom=HABITUEL):
+        """libres : les signaux que l'application mesure elle-même ; les autres viennent de Partie.signaux()"""
+        s.nom, s.signaux, s.dossier, s.retours, s.choix, s.version, s.controles = nom, dict(signaux or SIGNAUX), dossier, [], [], 0, {}
+        s.noms, s.libres = list(s.signaux), list(libres)
+        s.signe = np.array([-1.0 if e == "baisse" else 1.0 for _, e, _ in s.signaux.values()])
+        s.leve = [(s.noms.index(f), [s.noms.index(x) for x in L]) for f, L in (LEVE_PAR if leve is None else leve).items() if f in s.signaux]
+        s.reseau = choix.Reseau(len(s.noms))
         if dossier:
             os.makedirs(dossier, exist_ok=True)
-            if os.path.exists(s._f("retours.jsonl")):
-                with open(s._f("retours.jsonl"), encoding="utf8") as f:
-                    s.retours = [json.loads(l) for l in f if l.strip()]
-                if any(r["signaux"] != NOMS for r in s.retours):
-                    raise RuntimeError("retours.jsonl vient d'une version avec d'autres signaux : déplacez-le")
-            for v in s.versions():
-                if os.path.exists(s._f(f"debat_v{v:03d}.json")):
-                    with open(s._f(f"debat_v{v:03d}.json"), encoding="utf8") as f:
-                        s.controles[v] = json.load(f)
-            if s.versions():
-                s.revenir(s.versions()[-1])
+            s.retours, s.choix = s._lire("retours.jsonl"), s._lire("choix.jsonl")
+            for v in s._fichiers():
+                with open(s._f(f"choix_v{v:03d}.json"), encoding="utf8") as f:
+                    d = json.load(f)
+                if d.pop("signaux") == s.noms:             # une version apprise avec d'autres signaux ne s'applique plus
+                    s.controles[v] = d
+            v = s.versions()[-1] if s.versions() else 0
+            if os.path.exists(s._f("en_service.json")):
+                with open(s._f("en_service.json"), encoding="utf8") as f:
+                    v = json.load(f)["version"]
+            s.revenir(v if v in s.versions() else 0, noter=False)
 
     def _f(s, nom):
         return os.path.join(s.dossier, nom)
 
+    def _lire(s, nom):
+        """Les lignes d'un fichier d'apprentissage. Les signaux se retrouvent par leur nom : en ajouter ou en retirer ne perd rien."""
+        if not os.path.exists(s._f(nom)):
+            return []
+        with open(s._f(nom), encoding="utf8") as f:
+            L = [json.loads(l) for l in f if l.strip()]
+        for r in L:
+            if "qui" not in r and "Y" in r:                # anciens retours : le joueur seul, sans les autres
+                r.update(X=[r["X"]], A=[r["A"]], S=[r["S"]], qui=0)
+            if r["signaux"] != s.noms:
+                i = {n: k for k, n in enumerate(r["signaux"])}
+                r["X"] = [[x[i[n]] if n in i else 0 for n in s.noms] for x in r["X"]]
+                r["A"] = [[a[i[n]] if n in i else s.signaux[n][0] for n in s.noms] for a in r["A"]]
+                r["signaux"] = s.noms
+        return L
+
+    def _fichiers(s):
+        return sorted(int(m[1]) for f in glob.glob(s._f("choix_v*.json")) if (m := re.search(r"choix_v(\d+)\.json$", f))) if s.dossier else []
+
     def versions(s):
-        return sorted(int(m[1]) for f in os.listdir(s.dossier) if (m := re.fullmatch(r"debat_v(\d+)\.npz", f))) if s.dossier else []
+        return sorted(s.controles) if s.dossier else []
+
+    # ----- noter -----
+    def _leves(s, X):
+        """Un frein s'efface devant les besoins qui le lèvent, à la mesure de leur force."""
+        X = np.array(X, float)
+        for f, L in s.leve:
+            if L:
+                X[:, f] *= 1 - X[:, L].max(1)
+        return X
+
+    def notes(s, X, A, S):
+        """Notes des candidats d'un même tour, comparés entre eux : positive, le joueur veut parler."""
+        X = s._leves(X)
+        n = choix.formule(X, A, S, s.signe)
+        return n + s.reseau.corriger(X, n) if s.version else n
+
+    def envies(s, X, A, S):
+        return choix.envie(s.notes(X, A, S))
 
     def etat(s):
-        """Le réseau et ses versions, pour le tableau de bord."""
-        n = len(s.reseau.couches)
-        js = lambda p: {"U": [p[f"U{i}"].tolist() for i in range(n)], "u": [p[f"u{i}"].tolist() for i in range(n)], "V": p["V"].tolist(), "v": float(p["v"])}
+        """Les signaux, l'apprentissage et le réseau, pour le tableau de bord."""
         oui = sum(r["Y"] for r in s.retours)
-        return {"version": s.version, "versions": [0, *s.versions()], "oui": oui, "non": len(s.retours) - oui, "minimum": s.MINIMUM, "signaux": {k: v[2] for k, v in SIGNAUX.items()}, "importances": [v[0] for v in SIGNAUX.values()], "signe": s.reseau.signe.tolist(),
-                "controles": s.controles, "suite": [int(r["Y"]) for r in s.retours[-200:]], "p": js(s.reseau.p), "p0": js(s.reseau.p0) if s.version else None}
+        return {"formule": True, "modele": s.nom, "version": s.version, "versions": [0, *s.versions()], "oui": oui, "non": len(s.retours) - oui, "choix": len(s.choix), "minimum": s.MINIMUM, "minimum_choix": choix.MINIMUM_CHOIX,
+                "signaux": {k: v[2] for k, v in s.signaux.items()}, "importances": [v[0] for v in s.signaux.values()], "signe": s.signe.tolist(), "leve": s.leve,
+                "controles": s.controles, "suite": [int(r["Y"]) for r in s.retours[-200:]], "correction": {k: v.tolist() for k, v in s.reseau.p.items()} if s.version else None}
 
     def essai(s):
-        """Le même réseau, sans rien enregistrer ni apprendre : pour les démonstrations."""
+        """Le même, sans rien enregistrer ni apprendre : pour les démonstrations."""
         c = copy.copy(s)
-        c.dossier, c.retours = None, []
+        c.dossier, c.retours, c.choix = None, [], []
         return c
 
-    def _controle(s):
-        """Le même entraînement sans un quart des retours, puis jugé sur ce quart jamais vu, face au réseau de départ.
-        Note : moyenne des bonnes décisions sur « voulait parler » et sur « a passé », pour que dire toujours oui ne rapporte que 50 %."""
-        Y = np.array([r["Y"] for r in s.retours])
-        cache = np.zeros(len(Y), bool)
-        for v in (True, False):
-            cache[np.flatnonzero(Y == v)[::4]] = True
-        t = lambda m: [np.array([r[k] for r, x in zip(s.retours, m) if x], float) for k in "XAS"]
-        r = copy.copy(s.reseau)
-        note = lambda: float(np.mean([((r.envies(*t(cache)) > 0.5) == Y[cache])[Y[cache] == v].mean() for v in (True, False)]))
-        r.neuf()
-        depart = note()
-        r.apprendre(*t(~cache), Y[~cache])
-        return {"exemples": int(cache.sum()), "depart": round(depart, 3), "entraine": round(note(), 3)}
-
-    def retour(s, X, A, S, voulait):
-        r = {"signaux": NOMS, "X": [round(float(x), 4) for x in X], "A": list(A), "S": S, "Y": bool(voulait)}
-        s.retours.append(r)
+    # ----- apprendre -----
+    def _garder(s, L, nom, r):
+        L.append(r)
         if s.dossier:
-            with open(s._f("retours.jsonl"), "a", encoding="utf8") as f:
+            with open(s._f(nom), "a", encoding="utf8") as f:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    def apprendre(s):
-        oui = sum(r["Y"] for r in s.retours)
-        non = len(s.retours) - oui
-        if len(s.retours) < s.MINIMUM or min(oui, non) < 4:
-            return {"appris": False, "version": s.version, "raison": f"il faut au moins {s.MINIMUM} retours, dont 4 de chaque sorte ({oui} « voulait parler », {non} « a passé »)"}
-        controle = s._controle()
-        s.reseau.apprendre(*([r[k] for r in s.retours] for k in "XASY"))
-        s.version = max([s.version, *s.versions()]) + 1
-        s.controles[s.version] = {**controle, "retours": len(s.retours)}
-        if s.dossier:
-            np.savez(s._f(f"debat_v{s.version:03d}.npz"), **s.reseau.p)
-            with open(s._f(f"debat_v{s.version:03d}.json"), "w", encoding="utf8") as f:
-                json.dump(s.controles[s.version], f)
-        return {"appris": True, "version": s.version, "retours": len(s.retours), "controle": controle}
+    @staticmethod
+    def _groupe(X, A, S):
+        return {"X": [[round(float(v), 3) for v in x] for x in X], "A": [[round(float(v), 3) for v in a] for a in A], "S": [float(x) for x in S]}
 
-    def revenir(s, v):
-        """version 0 = pré-entraînement seul"""
+    def retour(s, X, A, S, qui, voulait, partie=None):
+        """Le joueur réveillé (rang « qui » dans le groupe) a parlé, ou passé."""
+        s._garder(s.retours, "retours.jsonl", {"signaux": s.noms, "partie": partie, **s._groupe(X, A, S), "qui": int(qui), "Y": bool(voulait)})
+
+    def choisir(s, X, A, S, qui, partie=None):
+        """C'était à ce candidat de parler (rang dans le groupe), ou à personne (None)."""
+        s._garder(s.choix, "choix.jsonl", {"signaux": s.noms, "partie": partie, **s._groupe(X, A, S), "choix": None if qui is None else int(qui)})
+
+    def importer(s, L):
+        """De vrais choix jugés ailleurs : [{"partie", "candidats": {nom: {"valeurs", "importances"?, "sensibilite"?}}, "choix": nom ou null}]"""
+        if not isinstance(L, list) or not 1 <= len(L) <= 1000:
+            raise Refus("« choix » doit être une liste de 1 à 1000 tours")
+        pret = []
+        for i, d in enumerate(L):
+            C = d.get("candidats") if isinstance(d, dict) else None
+            if not isinstance(C, dict) or not 1 <= len(C) <= 100 or not all(isinstance(c, dict) for c in C.values()):
+                raise Refus(f"tour {i} : « candidats » doit ressembler à {{\"Emma\": {{\"valeurs\": {{\"{s.noms[0]}\": 0.8}}}}}}")
+            if "choix" not in d or not (d["choix"] is None or isinstance(d["choix"], str) and d["choix"] in C):
+                raise Refus(f"tour {i} : « choix » est le nom d'un candidat, ou null si personne ne devait parler")
+            if not isinstance(d.get("partie"), str) or not 0 < len(d["partie"]) <= 100:
+                raise Refus(f"tour {i} : « partie » manque. Elle sert à juger le réseau sur des parties qu'il n'a pas vues")
+            X = [[v.get(n, 0) for n in s.noms] for v in (s.lire_valeurs(c.get("valeurs", {})) for c in C.values())]
+            A = [s.lire_importances(c.get("importances")) for c in C.values()]
+            pret.append((X, A, [nombre(c.get("sensibilite", 0.5), 0, 1, "sensibilite") for c in C.values()], None if d["choix"] is None else list(C).index(d["choix"]), d["partie"]))
+        for x in pret:
+            s.choisir(*x)
+        return len(pret)
+
+    def lire_valeurs(s, v, permis=None):
+        permis = s.noms if permis is None else permis
+        if not isinstance(v, dict) or set(v) - set(permis):
+            raise Refus(f"« valeurs » accepte seulement : {', '.join(permis) or 'rien, aucun signal à toi n’est déclaré'}")
+        return {n: nombre(x, 0, 1, n) for n, x in v.items()}
+
+    def lire_importances(s, imp):
+        imp = imp or {}
+        if not isinstance(imp, dict) or set(imp) - set(s.noms):
+            raise Refus(f"« importances » accepte seulement : {', '.join(s.noms)}")
+        return [nombre(imp.get(n, s.signaux[n][0]), 0.05, 1, n) for n in s.noms]
+
+    def apprendre(s):
+        """Entraîne un réseau sur les retours et les choix, et ne le garde que s'il bat la formule sur des débats qu'il n'a pas vus."""
+        C, R = s.choix[-choix.MAX_EXEMPLES:], s.retours[-choix.MAX_EXEMPLES:]
+        partie = lambda L, x: [r.get("partie") or f"{x}{i}" for i, r in enumerate(L)]         # anciens retours : partie inconnue
+        PC, PR, oui = partie(C, "c"), partie(R, "r"), sum(r["Y"] for r in R)
+        debats, non, D = len(set(PC)), len(R) - oui, choix.MINIMUM_DEBATS
+        if not (len(C) >= choix.MINIMUM_CHOIX and debats >= D) and (len(R) < s.MINIMUM or min(oui, non) < 4 or len(set(PR)) < D):
+            return {"appris": False, "version": s.version, "raison": f"il faut au moins {choix.MINIMUM_CHOIX} choix ({len(C)} pour l'instant), ou {s.MINIMUM} retours dont 4 de chaque sorte ({oui} « voulait parler », {non} « a passé »), venus d'au moins {D} parties"}
+
+        def noter(r):
+            X = s._leves(r["X"])
+            return X, choix.formule(X, r["A"], r["S"], s.signe)
+        groupes, seuls = [(*noter(r), r["choix"]) for r in C], [(*noter(r), r["qui"], r["Y"]) for r in R]
+        controle = {**choix.comparer(len(s.noms), groupes, seuls, PC, PR), "retours": len(s.retours), "choix": len(s.choix)}
+        if not controle["garde"]:
+            s.revenir(0)
+            pc = lambda x: f"{100 * x:.0f} %"
+            if controle["partial"]:
+                return {"appris": False, "version": 0, "controle": controle, "raison": f"la formule n'a raison que dans {pc(controle['depart'])} de ces choix, moins que le hasard : ils semblent ne contenir que ses erreurs. Envoyer aussi les tours où le bon joueur a parlé, sinon la comparaison est faussée"}
+            return {"appris": False, "version": 0, "controle": controle, "raison": f"le réseau n'a pas battu la formule de façon sûre sur des débats jamais vus ({pc(controle['entraine'])} de bonnes décisions contre {pc(controle['depart'])}) : la formule reste en service"}
+        s.reseau.apprendre(groupes, seuls)
+        s.version = max([s.version, *s.controles, *s._fichiers()]) + 1
+        s.controles[s.version] = controle
+        if s.dossier:
+            np.savez(s._f(f"choix_v{s.version:03d}.npz"), **s.reseau.p)
+            with open(s._f(f"choix_v{s.version:03d}.json"), "w", encoding="utf8") as f:
+                json.dump({**controle, "signaux": s.noms}, f)
+            s._en_service()
+        return {"appris": True, "version": s.version, "retours": len(s.retours), "choix": len(s.choix), "controle": controle}
+
+    def _en_service(s):
+        if s.dossier:
+            with open(s._f("en_service.json"), "w", encoding="utf8") as f:
+                json.dump({"version": s.version}, f)
+
+    def revenir(s, v, noter=True):
+        """version 0 = la formule seule"""
         if v == 0:
-            s.reseau.neuf()
+            s.reseau = choix.Reseau(len(s.noms))
         elif v in s.versions():
-            with np.load(s._f(f"debat_v{v:03d}.npz")) as f:
-                p = {k: f[k] for k in f.files}
-            tailles = [p[f"U{i}"].shape[1] for i in range(sum(k[0] == "U" for k in p))]
-            if tailles != s.reseau.couches:
-                s.reseau.tailler(tailles)
-            s.reseau.p = p
+            with np.load(s._f(f"choix_v{v:03d}.npz")) as f:
+                s.reseau = choix.Reseau(len(s.noms), {k: f[k] for k in f.files})
         else:
             raise Refus(f"version inconnue : {v}")
         s.version = v
+        if noter:
+            s._en_service()
 
 
 # ---------- lecture des messages ----------
@@ -195,7 +322,7 @@ def lire(texte, noms):
 
 # ---------- partie ----------
 class Joueur:
-    def __init__(s, d):
+    def __init__(s, d, cerveau):
         if not isinstance(d, dict) or not isinstance(d.get("nom"), str) or not d["nom"].strip():
             raise Refus("chaque joueur doit avoir un « nom »")
         inconnus = set(d) - {"nom", "sensibilite", "importances", "humain"}
@@ -203,11 +330,8 @@ class Joueur:
             raise Refus(f"joueur {d['nom']} : champ inconnu {sorted(inconnus)}")
         s.nom, s.vivant, s.humain = d["nom"], True, bool(d.get("humain"))
         s.S = nombre(d.get("sensibilite", 0.5), 0, 1, "sensibilite")
-        imp = d.get("importances") or {}
-        if not isinstance(imp, dict) or set(imp) - set(NOMS):
-            raise Refus(f"« importances » accepte seulement : {', '.join(NOMS)}")
-        s.A = [nombre(imp.get(n, SIGNAUX[n][0]), 0.05, 1, n) for n in NOMS]
-        s.interets, s.lu = {}, 0
+        s.A = cerveau.lire_importances(d.get("importances"))
+        s.interets, s.lu, s.valeurs = {}, 0, {}
         s.debut()
 
     def debut(s):
@@ -220,7 +344,7 @@ class Partie:
     def __init__(s, cerveau, joueurs, reglages=None, id=None, graine=None):
         if not isinstance(joueurs, list) or len(joueurs) < 2:
             raise Refus("« joueurs » doit être une liste d'au moins deux joueurs")
-        L = [Joueur(d) for d in joueurs]
+        L = [Joueur(d, cerveau) for d in joueurs]
         s.joueurs = {j.nom: j for j in L}
         if len({simple(j.nom) for j in L}) != len(L):
             raise Refus("deux joueurs portent le même nom (majuscules et accents ignorés)")
@@ -233,7 +357,8 @@ class Partie:
         s.g = np.random.default_rng(graine)
         s.debat, s.duree, s.t0, s.dernier, s.paroles = False, None, 0.0, 0.0, 0
         s.ouvert = False
-        s.votes, s.messages, s.attendu, s.decisions, s.vus, s.n = {}, [], None, {}, {}, 0
+        s.votes, s.messages, s.attendu, s.decisions, s.tours, s.vus, s.n = {}, [], None, {}, {}, {}, 0
+        s.recents = []
         s.historique, s.lignes, s.numero, s.compte = [], None, 0, {"paroles": 0, "passes": 0, "sondages": 0}
 
     def _joueur(s, nom, champ="joueur", vivant=True):
@@ -249,8 +374,11 @@ class Partie:
         vivants = sum(x.vivant for x in s.joueurs.values())
         contre = sum(c == j.nom for a, c in s.votes.items() if a != j.nom)
         avance = max((t - s.t0) / s.duree if s.duree else 0, s.paroles / s.r["max_paroles"])
-        return np.clip([j.interpelle, j.accuse, contre / max(1, vivants / 2), j.sujet, j.information, (t - s.dernier) / s.r["silence_secondes"],
-                        j.depuis / max(1, 1.5 * (vivants - 1)), (avance - 0.6) / 0.4, j.frein], 0, 1)
+        place = s.recents.count(j.nom) / len(s.recents) if len(s.recents) >= 4 else 0
+        egale = 1 / max(3, vivants)                       # à deux, parler une fois sur deux est normal
+        v = dict(zip(NOMS, np.clip([j.interpelle, j.accuse, contre / max(1, vivants / 2), j.sujet, j.information, (t - s.dernier) / s.r["silence_secondes"],
+                        j.depuis / max(1, 1.5 * (vivants - 1)), (avance - 0.6) / 0.4, j.frein, (place - egale) / (0.5 - egale) if vivants > 2 else 0], 0, 1)))
+        return np.array([j.valeurs.get(n, 0) if n in s.cerveau.libres else v[n] for n in s.cerveau.noms], float)
 
     # ----- événements -----
     def evenement(s, e):
@@ -268,19 +396,30 @@ class Partie:
         if not f:
             raise Refus("« type » doit être message, passe, vote, elimination, phase, interet, information ou tic")
         avant, s.lignes = s.attendu, None
+        valeurs = s._valeurs(e.get("valeurs"))
         f(e, t)
+        for j, v in valeurs:
+            j.valeurs.update(v)
         d = s._decider(t)
         s._retenir(e, t, d, avant)
         if cle is not None:
             s.vus[cle] = d
         return d
 
+    def _valeurs(s, d):
+        """Signaux mesurés par l'application, joints à n'importe quel événement : {"Emma": {"urgence": 0.8}}. Ils tiennent jusqu'à la valeur suivante."""
+        if d is None:
+            return []
+        if not isinstance(d, dict):
+            raise Refus("« valeurs » doit ressembler à {\"Emma\": {\"urgence\": 0.8}}")
+        return [(s._joueur(n, "valeurs", False), s.cerveau.lire_valeurs(v, s.cerveau.libres)) for n, v in d.items()]
+
     def _retenir(s, e, t, d, avant):
         """Pour le tableau de bord. Les attentes sans rien de neuf ne sont pas gardées."""
         if e["type"] == "tic" and d["decision"] in ("attendre", "hors_debat"):
             return
         s.numero += 1
-        h = {"n": s.numero, "t": round(t, 2), "type": e["type"], "decision": {k: d[k] for k in ("decision", "id", "joueur", "envie", "raisons", "raison") if k in d}, "lignes": s.lignes}
+        h = {"n": s.numero, "t": round(t, 2), "type": e["type"], "decision": {k: d[k] for k in ("decision", "id", "joueur", "envie", "raisons", "raison", "tour") if k in d}, "lignes": s.lignes}
         h.update({k: e[k] for k in ("auteur", "joueur", "cible", "pour", "force", "texte", "phase") if e.get(k) is not None})
         if e["type"] == "message":
             voient = s.messages[-1][2]
@@ -294,7 +433,7 @@ class Partie:
 
     def suivi(s, depuis=0):
         """État complet, secrets compris : réservé à la personne qui règle le service."""
-        return {"partie": s.id, "debat": s.debat, "paroles": s.paroles, "max_paroles": int(s.r["max_paroles"]), "attendu": s.attendu and s.attendu["joueur"], "compte": s.compte, "votes": s.votes,
+        return {"partie": s.id, "modele": s.cerveau.nom, "version": s.cerveau.version, "apprentissage": len(s.cerveau.retours) + len(s.cerveau.choix), "debat": s.debat, "paroles": s.paroles, "max_paroles": int(s.r["max_paroles"]), "attendu": s.attendu and s.attendu["joueur"], "compte": s.compte, "votes": s.votes,
                 "joueurs": [{"nom": j.nom, "vivant": j.vivant, "humain": j.humain, "sensibilite": j.S} for j in s.joueurs.values()], "historique": [h for h in s.historique if h["n"] > depuis]}
 
     def regler(s, nom, sensibilite):
@@ -326,6 +465,7 @@ class Partie:
             return
         s.paroles += 1
         s.dernier = t
+        s.recents = [*s.recents, j.nom][-RECENTS:]
         for x in s.joueurs.values():
             if x is j:
                 continue
@@ -371,7 +511,7 @@ class Partie:
             raise Refus("« phase » doit être debat ou autre (nuit, vote...)")
         duree = nombre(e["duree"], 1, 86400, "duree") if e.get("duree") is not None else None
         s.debat, s.duree, s.t0, s.dernier, s.paroles, s.votes, s.attendu = e["phase"] == "debat", duree, t, t, 0, {}, None
-        s.ouvert = False
+        s.ouvert, s.recents = False, []
         for j in s.joueurs.values():
             j.debut()
             j.depuis = 1.5 * len(s.joueurs)           # personne n'a encore parlé : il faut bien que quelqu'un commence
@@ -396,47 +536,64 @@ class Partie:
             return {"decision": "attendre", "relancer_dans": s.r["silence_secondes"], "envies": {}}
         X = np.array([s.signaux(j, t) for j in L])
         A, S = np.array([j.A for j in L]), np.array([j.S for j in L])
-        P = s.cerveau.reseau.envies(X, A, S)
-        envies = {j.nom: round(float(p), 3) for j, p in zip(L, P)}
+        N = s.cerveau.notes(X, A, S)
+        envies = {j.nom: round(float(p), 3) for j, p in zip(L, choix.envie(N))}
         s.lignes = {j.nom: {"P": envies[j.nom], "X": [round(float(v), 3) for v in x], "A": j.A, "S": j.S} for j, x in zip(L, X)}
-        k = int(s.g.choice(np.flatnonzero((P >= P.max() - 0.02) & ((P > 0.5) == (P.max() > 0.5)))))      # quasi-égalité : tirage au sort
-        ouvrir = P[k] <= 0.5 and not s.paroles and not s.ouvert and t - s.dernier >= s.r["cloture_secondes"]
-        if P[k] > 0.5 or ouvrir:             # que des timides : l'arbitre désigne une fois le plus motivé pour ouvrir le débat
+        groupe = (X, A, S)
+        s.n += 1
+        tour = f"{s.id}-{s.n}"
+        s.tours[tour] = ([j.nom for j in L], groupe)
+        while len(s.tours) > TOURS:
+            del s.tours[next(iter(s.tours))]
+        k = int(s.g.choice(np.flatnonzero((N >= N.max() - 0.1) & ((N > 0) == (N.max() > 0)))))      # quasi-égalité : tirage au sort
+        ouvrir = N[k] <= 0 and not s.paroles and not s.ouvert and t - s.dernier >= s.r["cloture_secondes"]
+        if N[k] > 0 or ouvrir:               # que des timides : l'arbitre désigne une fois le plus motivé pour ouvrir le débat
             s.ouvert, j = s.ouvert or bool(ouvrir), L[k]
-            d = {"decision": "parler", "id": s._noter(X[k], j), "joueur": j.nom, "envie": envies[j.nom], "raisons": ["personne n'ouvre le débat"] if ouvrir else s._raisons(X[k], j),
+            s.decisions[tour] = (X[k], groupe, k)
+            d = {"decision": "parler", "id": tour, "tour": tour, "joueur": j.nom, "envie": envies[j.nom], "raisons": ["personne n'ouvre le débat"] if ouvrir else s._raisons(groupe, k),
                  "a_lire": [{"auteur": a, "texte": m} for a, m, v in s.messages[j.lu:] if j.nom in v and a != j.nom], "envies": envies}
             j.lu = len(s.messages)
             s.attendu = d
         else:
             silence = t - s.dernier
             if silence >= s.r["cloture_secondes"]:
-                return {"decision": "clore", "raison": "plus personne n'a envie de parler", "envies": envies}
+                return {"decision": "clore", "raison": "plus personne n'a envie de parler", "tour": tour, "envies": envies}
             pas = s.r["silence_secondes"] / 4
-            d = {"decision": "attendre", "relancer_dans": round(max(0.1, min(pas, s.r["cloture_secondes"] - silence)), 1), "envies": envies}
+            d = {"decision": "attendre", "relancer_dans": round(max(0.1, min(pas, s.r["cloture_secondes"] - silence)), 1), "tour": tour, "envies": envies}
         if s.r["sondage"] and s.g.random() < s.r["sondage"]:
-            muets = [i for i in range(len(L)) if P[i] <= 0.5]
+            muets = [i for i in range(len(L)) if N[i] <= 0]
             if muets:
                 i = int(s.g.choice(muets))
                 s.compte["sondages"] += 1
-                d["sondage"] = {"id": s._noter(X[i], L[i]), "joueur": L[i].nom}
+                s.n += 1
+                s.decisions[f"{s.id}-{s.n}"] = (X[i], groupe, i)
+                d["sondage"] = {"id": f"{s.id}-{s.n}", "joueur": L[i].nom}
         return d
 
-    def _raisons(s, X, j):
+    def _raisons(s, groupe, k):
         """Les signaux dont le retrait ferait le plus baisser l'envie."""
-        r, un = s.cerveau.reseau, lambda x: s.cerveau.reseau.envies(x[None], np.array([j.A]), np.array([j.S]))[0]
-        p = un(X)
-        b = sorted(((p - un(np.where(np.arange(r.n) == i, 0, X)), i) for i in range(r.n) if X[i] > 0.05 and r.signe[i] > 0), reverse=True)
-        return [SIGNAUX[NOMS[i]][2] for x, i in b[:2] if x > 0.01] or [SIGNAUX[NOMS[b[0][1]]][2]] if b else []
+        c, (X, A, S) = s.cerveau, groupe
+        actifs = [i for i in range(len(c.noms)) if X[k, i] > 0.05 and c.signe[i] > 0]
+        besoin = lambda x: 1 - np.prod(1 - (x * A[k])[c.signe > 0])
+        plein = besoin(X[k])
+        b = sorted(((plein - besoin(np.where(np.arange(len(c.noms)) == i, 0, X[k])), X[k, i] * A[k, i], i) for i in actifs), reverse=True)
+        dire = lambda i: c.signaux[c.noms[i]][2]
+        return [dire(i) for x, _, i in b[:2] if x > 0.01] or [dire(b[0][2])] if b else []
 
     # ----- retours -----
-    def _noter(s, X, j):
-        s.n += 1
-        d = f"{s.id}-{s.n}"
-        s.decisions[d] = (X, j.A, j.S)
-        return d
-
     def _juger(s, id, voulait):
-        s.cerveau.retour(*s.decisions.pop(id), voulait)
+        _, groupe, k = s.decisions.pop(id)
+        s.cerveau.retour(*groupe, k, voulait, s.id)
+
+    def plutot(s, tour, nom):
+        """Après coup : à ce tour, c'était plutôt à ce joueur de parler, ou à personne (None)."""
+        if not isinstance(tour, str) or tour not in s.tours:
+            raise Refus(f"tour inconnu, trop ancien ou déjà jugé : {tour!r}")
+        noms, groupe = s.tours[tour]
+        if nom is not None and nom not in noms:
+            raise Refus(f"« plutot » : {nom!r} n'était pas candidat à ce tour. Choix possibles : {', '.join(noms)}, ou null pour personne")
+        del s.tours[tour]
+        s.cerveau.choisir(*groupe, None if nom is None else noms.index(nom), s.id)
 
     def retour(s, id, voulait):
         """Réponse à un sondage : le joueur voulait-il parler ?"""
