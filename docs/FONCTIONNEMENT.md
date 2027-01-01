@@ -70,7 +70,19 @@ Ces faux joueurs suivent une règle simple : c'est une vérification du mécanis
 
 ### Sur de vrais débats : pas encore prouvé
 
-Un jeu entre IA a fourni 101 choix jugés par un LLM, sur 18 vraies parties. Leurs signaux n'ayant pas été conservés avec eux, ils ont été reconstitués, trop approximativement : ils ne reproduisent que 46 % des choix connus des réglages d'alors. Sur ces signaux approchés, parties jamais vues : formule 29 %, réseau 31 %, écart non significatif. **Rien ne prouve donc que le réseau bat la formule sur du réel**, et la formule reste le réglage de départ. À refaire avec les signaux d'origine.
+Un jeu entre IA a fourni 94 choix jugés par un LLM, sur 17 vraies parties, avec ses 45 signaux. Chaque partie est jugée par un réseau qui ne l'a pas vue.
+
+| | Même choix que le juge |
+|---|---|
+| Formule | 37 % |
+| Formule corrigée par le réseau entraîné | 45 % (de 41 à 51 % selon le découpage des parties) |
+| Ancien réseau, non entraîné, qui imitait la formule | 55 % |
+
+- **Le réseau entraîné fait mieux, mais pas de façon sûre** : 84 % des tirages, pour 95 % demandés. La formule reste donc le départ.
+- **L'ancien réseau fait mieux que la formule qu'il imitait.** Mais c'est lui, ou une variante proche, qui donnait la parole dans ces parties, et le juge lit la suite du débat. Quand le juge approuve le joueur appelé, il gagne par 32 à 19 sur 47 ; quand il le désapprouve, seulement par 20 à 16. Une partie de l'écart vient sans doute de là.
+- Ces tours sont surtout ceux où plusieurs réglages étaient en désaccord : les pourcentages seraient plus hauts sur un débat entier.
+
+Refaire la mesure : `python debat/choix.py choix.json`.
 
 ## Limites connues
 
