@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
 import numpy as np
-import assistant, branchements, impact, lexique, sens, simulation, socle, texte, veille
+import assistant, branchements, cas, impact, lexique, sens, simulation, socle, texte, veille
 from moteur import Refus
 
 ENTREES_MAX, VEILLES_MAX, HISTORIQUE, REVEILS = 12, 50, 300, 50
@@ -228,10 +228,11 @@ class Veille(veille.Tache):
 
     def __init__(s, cfg, dossier=None, essai=False, saas=False, ombre=False):
         s.ombre, s.variantes, s.infos, s.comparaison = ombre, {}, {}, None      # variantes : les mêmes données, d'autres réglages, et personne de prévenu
+        s.cas_vus = None                                        # derniers cas rejoués (variantes.py)
         s.duel = None                                           # démonstration : ce que chaque réseau du mélange aurait fait seul
         s.question = s.candidat = s.fenetre = None              # le cas où le réseau a le plus hésité : à demander à la personne
         s.socle, s.palier, s.essai_taille, s.marque_socle = None, PALIER, None, None
-        s.posees, s.avis_llm, s.impact, s.a_mesurer = set(), {}, None, impact.A_PARTIR      # pour mesurer ce que chaque changement apporte (impact.py)
+        s.photos, s.posees, s.avis_llm, s.impact, s.a_mesurer = {}, set(), {}, None, impact.A_PARTIR      # pour mesurer ce que chaque changement apporte (impact.py)
         s.quand, s.recu, s.choisis = [], collections.deque(maxlen=ARCHIVE), {}
         s.essai, s.saas, s.reveils, s.nouveau, s.au_reveil = essai, saas, [], None, None
         s.vus, s.creation = None, None                      # creation : la phrase de départ et ce qui avait été proposé (creation.py)
@@ -396,6 +397,8 @@ class Veille(veille.Tache):
                     s.reveils.append({**d["dossier"], "envoi": d.get("envoi")})
                 else:
                     s.retours[d["id"]] = (d["utile"], d["auteur"])
+                    if d.get("photo"):
+                        s.photos[d["id"]] = d["photo"]
                     if d.get("question"):
                         s.posees.add(d["id"])
                     if "llm" in d:
@@ -789,7 +792,10 @@ class Veille(veille.Tache):
             s.avis_llm[id] = utile
         s.journal.precieuses.add(id)
         s.textes.setdefault(id, s._messages(s.journal[id]["t"]))
-        s._ecrire("retour", s.journal[id], utile=s.retours[id][0], auteur=s.retours[id][1], textes=s.textes[id], **({"question": True} if id in s.posees else {}), **({"llm": s.avis_llm[id]} if id in s.avis_llm else {}))
+        neuve = auteur == "responsable" and id not in s.photos and not s.essai and not s.ombre
+        if neuve:
+            s.photos[id] = cas.photographier(s, s.journal[id])
+        s._ecrire("retour", s.journal[id], utile=s.retours[id][0], auteur=s.retours[id][1], textes=s.textes[id], **({"question": True} if id in s.posees else {}), **({"llm": s.avis_llm[id]} if id in s.avis_llm else {}), **({"photo": s.photos[id]} if neuve else {}))
         for c in s.variantes.values():
             c.juger_comme(s, s.journal[id]["t"], utile, auteur)
         oui, non = s._comptes()

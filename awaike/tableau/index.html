@@ -17,7 +17,7 @@
 
 <div id="corps" hidden><section id="veille"><div class="haut"><div><h2 id="besoin"></h2><p id="nom" class="doux"></p></div><div class="cmd" id="gestes"><button id="pause"></button></div></div>
  <div id="guide" hidden><h3>Pour bien démarrer</h3><ol id="etapes"></ol><button id="g-masquer" class="lien">Masquer</button></div>
- <nav id="onglets" class="plat" role="tablist" aria-label="Vues"><button role="tab" data-o="suivi">Suivi</button><button role="tab" data-o="reveils">Réveils</button><button role="tab" data-o="connexions">Connexions</button><button role="tab" data-o="reglages">Réglages</button><button role="tab" data-o="variantes">Variantes</button><button role="tab" data-o="reseau">Réseau</button></nav>
+ <nav id="onglets" class="plat" role="tablist" aria-label="Vues"><button role="tab" data-o="suivi">Suivi</button><button role="tab" data-o="reveils">Réveils</button><button role="tab" data-o="cas">Cas</button><button role="tab" data-o="connexions">Connexions</button><button role="tab" data-o="reglages">Réglages</button><button role="tab" data-o="variantes">Variantes</button><button role="tab" data-o="reseau">Réseau</button></nav>
  <p id="msg" role="status"></p>
 
  <div id="v-suivi" role="tabpanel"><div id="etat"><div id="oeil"></div><div><p id="avis"></p><ul id="pourquoi"></ul></div><p id="jaugeEtat"></p></div><ol id="dernier" class="cas"></ol>
@@ -32,6 +32,10 @@
   <div id="relire"><h3>Aurait-il fallu te réveiller ?</h3><p class="doux">Des cas laissés dormir de justesse. Ta réponse aide la veille à moins en rater.</p><ol id="douteux" class="cas"></ol></div>
   <div id="b-appris"><h3>Ce qu'elle a appris</h3><p id="appris"></p><div id="mots"></div><div class="cmd"><button id="entrainer">Réapprendre maintenant</button><select id="version" aria-label="Version du réseau en service"></select></div></div>
   <div id="b-impact"><h3>Est-ce que ça l'aide vraiment ?</h3><p id="impact-dit" class="doux"></p><div class="large"><table id="impact"></table></div><p id="impact-llm" class="doux"></p></div></div>
+
+ <div id="v-cas" role="tabpanel" hidden><p id="k-dit"></p><div class="large"><table id="k-bilan"></table></div>
+  <div id="b-k-rates"><h3>À revoir</h3><p class="doux">Ici, la veille ferait l'inverse de ta réponse. Si tu t'étais trompé, corrige-la. Sinon, essaie une variante.</p><ol id="k-rates" class="cas"></ol></div>
+  <div id="b-k-bons"><details><summary id="k-bons-titre"></summary><ol id="k-bons" class="cas"></ol></details></div></div>
 
  <div id="v-connexions" role="tabpanel" hidden><h3>Ce que la veille écoute</h3><ul id="sources" class="cas"></ul>
   <h3>Qui elle prévient</h3><ul id="sorties" class="cas"></ul><button id="ajoutSortie">Ajouter une sortie</button><form id="f-sortie" class="branche" hidden></form>

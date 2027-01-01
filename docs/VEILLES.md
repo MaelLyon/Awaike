@@ -147,6 +147,16 @@ Une variante qui a les mêmes indices partage le réseau en service. Sinon elle 
 
 **La taille du réseau.** Avec `couches: auto`, la veille compare quatre réseaux (8, 16, 32 neurones, et 8 puis 8) sur tes réponses, à 40 réponses puis chaque fois qu'elles doublent. Elle n'en change que si un autre fait nettement mieux. L'onglet Réseau dit ce qui a été retenu.
 
+### Tes cas, rejoués comme des tests
+
+Chacune de tes réponses (utile, inutile, oubli signalé, question du jour) devient un cas : ce que la veille avait reçu à ce moment-là, et ce qu'il fallait faire. L'onglet **Cas** les rejoue avec la configuration en service et avec chaque variante, à partir des données brutes : changer un seuil change donc le résultat.
+
+- **« À revoir »** montre d'abord ceux où la veille ferait l'inverse de ta réponse. Ta réponse était fausse : corrige-la. Elle était juste : essaie une variante.
+- **Un LLM s'en sert** : pour proposer des variantes, il reçoit ces cas, erreurs d'abord, puis chaque variante affiche son bilan. Pour créer une nouvelle veille, Claude voit les erreurs des précédentes. Ces cas lui sont donnés en niveaux de 0 à 1, sans les messages.
+- **Ce que ça ne prouve pas** : la veille a déjà appris de ces réponses. Tout réussir montre qu'elle ne recule pas, pas qu'elle devinera la suite. Pour cela, voir la partie suivante.
+- **Ce qui est gardé** : les données reçues avant le cas, un jour et 200 réceptions au plus, messages compris, dans le dossier de la veille. Elles y restent tant que la veille existe, au-delà des 30 jours d'archive.
+- **Limites** : les 200 cas les plus récents. Une mesure « inhabituel » et la position d'un interrupteur reprennent leur niveau du moment. Un cas jugé avant cette version n'a que ses niveaux : changer un seuil n'y change rien.
+
 ### Est-ce que ça aide vraiment ?
 
 En bas de l'onglet Réveils, à partir de 20 réponses de ta part puis toutes les 20, la veille rejoue tes réponses dans l'ordre, avec et sans chaque aide : tes réponses, la question du jour, l'avis de ton LLM, la taille choisie, le socle commun. À chaque étape, le réseau n'apprend que des réponses déjà données et il est jugé sur les suivantes.

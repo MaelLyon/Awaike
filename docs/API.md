@@ -35,6 +35,7 @@ Erreurs : `{"erreur": "explication"}` avec 400 (demande incorrecte), 401 (clé),
 | `POST /essayer-sortie` | `{sortie, veille?}` | `{ok}` ; refusé pour `claude`, payant |
 | `POST /entrees/{adresse signée}?entree=&chemin=` | données d'un autre outil | `{ok, reveil}` ; sans clé, l'adresse suffit |
 | `POST /veilles/{nom}/question` | `{passer: id}` | « je ne sais pas » à la `question` du jour, donnée par `GET /veilles/{nom}` ; pour répondre, `/retours` avec cet `id` |
+| `GET /veilles/{nom}/cas` | | `{configs: [{id, nom, reussis, total, rates, inutiles}], cas: [{id, t, attendu, obtenus: {id de configuration: true, false ou null}, score, raisons, niveaux}]}` : tes réponses rejouées comme des tests ; `null` = impossible à rejouer |
 | `POST /partage` | `{accord}` | SaaS : `true` pour contribuer au socle commun et en profiter, `false` pour en sortir |
 | `POST /veilles/{nom}/consignes` | `{quand, reveil, raison}` | `{ok, version}` |
 | `POST /veilles/{nom}/apprendre` | | `{appris, version}` |

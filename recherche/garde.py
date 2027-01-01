@@ -6,14 +6,14 @@ import banc
 
 GRAINES = range(3)
 # métier : besoins vus au moins (part), réveils inutiles au plus (par période). Mesuré le 28/12/2026 : voir docs/RECHERCHE.md. Marge volontaire : c'est un garde-fou, pas un classement.
-LIMITES = {"incident": (0.85, 12), "clients": (0.65, 8), "trafic": (0.7, 12), "reserve": (0.85, 9)}
+LIMITES = {"incident": (0.85, 12), "clients": (0.65, 8), "trafic": (0.7, 12), "reserve": (0.85, 9), "incident_discret": (0.7, 18), "reserve_bruyante": (0.85, 15)}
 
 if __name__ == "__main__":
     variante = sys.argv[1] if len(sys.argv) > 1 else "+ deux messages"
     t, mal = time.time(), []
     with mp.get_context("fork").Pool(min(4, os.cpu_count())) as p:
-        R = p.map(banc._un, [(m, g, variante) for m in banc.METIERS for g in GRAINES], chunksize=1)
-    for m in banc.METIERS:
+        R = p.map(banc._un, [(m, g, variante) for m in banc.TOUS for g in GRAINES], chunksize=1)
+    for m in banc.TOUS:
         z = [r for a, _, r in R if a == m]
         if any(isinstance(r, str) for r in z):
             sys.exit(f"{m} : {z}")

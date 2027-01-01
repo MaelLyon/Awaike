@@ -135,13 +135,24 @@ Entraîner le réseau neuf sur des situations écrites d'avance (« site en pann
 
 ## Garde-fou avant chaque mise en prod
 
-`recherche/garde.py` rejoue douze périodes toujours identiques (quatre métiers, trois périodes chacun) et bloque le déploiement si une veille voit nettement moins de besoins ou réveille nettement plus pour rien. Vérifié : il refuse une version qui n'apprend pas, et la version d'avant cette recherche. Un petit recul passe à travers : c'est un filet, pas une mesure fine.
+`recherche/garde.py` rejoue dix-huit périodes toujours identiques (six métiers, trois périodes chacun) et bloque le déploiement si une veille voit nettement moins de besoins ou réveille nettement plus pour rien. Vérifié : il refuse une version qui n'apprend pas, et la version d'avant cette recherche. Un petit recul passe à travers : c'est un filet, pas une mesure fine.
 
 ```bash
 python recherche/garde.py
 ```
 
 Environ vingt secondes sur quatre cœurs.
+
+Le 1er janvier 2027, `incident` et `reserve` voyaient déjà 100 % des besoins dans ce contrôle : ils ne pouvaient plus montrer un progrès. Deux versions plus dures s'y ajoutent.
+
+| Métier, trois périodes | Besoins vus | Réveils inutiles par période | Sans apprentissage |
+|---|---|---|---|
+| `incident` | 100 % | 5,7 | 96 %, 14,3 |
+| `incident_discret` : indices affaiblis, une mesure sur cinq perdue, pointes sans gravité | 89 % | 11,0 | 63 %, 15,7 |
+| `reserve` | 100 % | 3,7 | 100 %, 15,3 |
+| `reserve_bruyante` : mesure imprécise, descentes qui s'arrêtent seules | 100 % | 9,0 | 100 %, 13,7 |
+
+Il reste donc de la marge, surtout sur les pannes discrètes. Ces deux métiers ne comptent pas dans les tableaux plus haut.
 
 ## Refaire les mesures
 

@@ -93,10 +93,54 @@ def reserve(g):
 METIERS = {f.__name__: f for f in (incident, clients, trafic, reserve)}
 
 
+# ----- les mêmes, en plus dur : incident et reserve voyaient déjà 100 % des besoins -----
+def incident_discret(g):
+    """Une panne qui s'installe à moitié : indices plus faibles, une mesure sur cinq perdue, et des pointes sans gravité."""
+    cfg, D, y, vrais = incident(g)
+    for i, d in enumerate(D):
+        d["latence"] = [] if g.random() < 0.2 else [100 + (d["latence"][0] - 100) * 0.45 + float(g.normal(0, 25))]
+        if y[i]:
+            d["ping"] = [1.0] if g.random() < 0.6 else d["ping"]
+            d["tickets"] = d["tickets"] if g.random() < 0.5 else []
+    for a in g.choice(len(D) - 4, 2 * SEMAINES, replace=False):    # une pointe d'une demi-heure, sans personne de gêné
+        if not y[a:a + 3].any():
+            for d in D[a:a + 3]:
+                d["latence"] = [float(g.uniform(350, 600))]
+    return cfg, D, y, vrais
+
+
+def reserve_bruyante(g):
+    """Un stock mal mesuré, et des descentes rapides qui s'arrêtent d'elles-mêmes."""
+    n = SEMAINES * 7 * JOUR
+    v, y, vrais, x, i = np.zeros(n), np.zeros(n, bool), [], 90.0, 0
+    while i < n:
+        genre = g.choice(["vide", "lent", "arret"], p=[0.35, 0.35, 0.3])
+        pente, fond, a = (g.uniform(0.2, 0.7) if genre == "lent" else g.uniform(3, 9)) / 6, 0 if genre == "vide" else g.uniform(12, 45), i
+        while i < n and x > fond:
+            v[i] = x
+            x -= pente * g.uniform(0.2, 1.8)
+            i += 1
+        if genre == "vide" and i < n:
+            d = max(a, i - 72)
+            vrais.append((d, i))
+            y[d:i] = True
+        else:
+            for _ in range(int(g.integers(20, 120))):
+                if i < n:
+                    v[i] = x
+                    i += 1
+        x = g.uniform(80, 100)
+    return base("reserve", {"reste": {"type": "metrique", "normal": 40, "alerte": 5, "importance": 0.9}, "livraison": {"type": "manuel", "valeur": 0, "effet": "baisse", "importance": 0.8}}), [{"reste": [] if g.random() < 0.15 else [float(max(0, z + g.normal(0, 3)))]} for z in v], y, vrais
+
+
+DURS = {f.__name__: f for f in (incident_discret, reserve_bruyante)}
+TOUS = {**METIERS, **DURS}
+
+
 # ----- jouer une période -----
 def jouer(metier, graine, variante):
-    g = np.random.default_rng([graine, list(METIERS).index(metier)])
-    cfg, D, y, vrais = METIERS[metier](g)
+    g = np.random.default_rng([graine, list(TOUS).index(metier)])
+    cfg, D, y, vrais = TOUS[metier](g)
     cfg = variante.get("cfg", lambda c: c)(cfg)
     v = V.Veille(cfg, essai=True)
     for k, x in variante.get("veille", {}).items():
@@ -114,7 +158,8 @@ def jouer(metier, graine, variante):
         for n, L in d.items():
             for z in L[:-1]:
                 v.recevoir(t, n, z)
-        l, r = v.donner({n: L[-1] for n, L in d.items() if L}, t)
+        valeurs = {n: L[-1] for n, L in d.items() if L}
+        l, r = v.donner(valeurs, t) if valeurs else v.battre(t)
         for a, b in fins.get(i, ()) if variante.get("oublis") else ():      # une fois sur deux, la personne signale ce qui a été raté
             if h.random() < 0.5 and not any(a <= w < b for w in W):
                 try:

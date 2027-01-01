@@ -205,6 +205,9 @@ class Service(veilles.Veilles, variantes.Variantes, creation.Creations, socle.So
         m = re.fullmatch(r"/veilles/([a-z0-9_-]+)/passe", chemin)
         if methode == "POST" and m:
             return 200, s.passe(m[1], d)
+        m = re.fullmatch(r"/veilles/([a-z0-9_-]+)/cas", chemin)
+        if m and methode == "GET":
+            return 200, s.cas_de(m[1])
         m = re.fullmatch(r"/veilles/([a-z0-9_-]+)/variantes((?:/[a-z0-9]+){0,2})", chemin)
         if m:
             return s.traiter_variantes(methode, m[1], m[2], d)
